@@ -786,10 +786,11 @@ class Library:
         launch_env = (*recipe.launch_env, *(item for option in picked for item in option.settings))
         if extra_args is None:
             option_args = [*(arg for option in picked for arg in option.args), *option_args]
-        if settings_as_args and recipe.settings_arg:
+        if (settings_as_args and recipe.settings_arg) or recipe.settings_words:
             # The user's entries come after the layer's, so they win.
             moved = [(key, value) for key, value in (*launch_env, *option_env.items()) if key.startswith("VICTORY_")]
-            setting_args = [part for key, value in moved for part in (recipe.settings_arg, f"{key}={value}")]
+            flag = () if recipe.settings_words else (recipe.settings_arg,)
+            setting_args = [part for key, value in moved for part in (*flag, f"{key}={value}")]
             if extra_args is None:
                 option_args = [*setting_args, *option_args]
             else:

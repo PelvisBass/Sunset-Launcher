@@ -44,14 +44,15 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton"],
+                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
                 {project.key: recipe_for(project) and recipe_for(project).runtime for project in PROJECTS},
                 {"xcl": "native", "victory": "native", "tuxbox": None, "hyphennn": "native",
                  "dexnom": "native", "cool_fox": "native", "scarlett_3070": "native", "nvidia": "native",
-                 "tuff": "native", "nvidia_rt": "native"},
+                 "tuff": "native", "xmem": None,
+                 "nvidia_rt": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
             self.assertTrue(all(recipe_for(project) is None for project in PROJECTS))
@@ -114,7 +115,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(kinds, {
             "xcl": {"total"}, "victory": {"file"}, "tuxbox": {"none"}, "cool_fox": {"count"},
             "scarlett_3070": {"count"}, "nvidia": {"count"}, "tuff": {"count"},
-            "nvidia_rt": {"count"},
+            "xmem": {"count"}, "nvidia_rt": {"count"},
         })
         values = {"artifact": "layer.exe", "game": "Game.exe", "game_dir": "Games", "venv_python": "python"}
         self.assertEqual(expand_command(recipe_for_host("xcl", "linux").warmup, values),
@@ -145,7 +146,8 @@ class RecipeTests(unittest.TestCase):
                          ("XCL_DEVICE_TYPE", {"series-x": "anaconda", "series-s": "lockhart"}))
 
     def test_launch_arguments_go_where_each_layer_reads_them(self):
-        values = {"artifact": "layer.exe", "game": "Game.exe", "venv_python": "python", "console_mode": "series-s"}
+        values = {"artifact": "layer.exe", "game": "Game.exe", "game_dir": "Games", "venv_python": "python",
+                  "console_mode": "series-s"}
         options = ["--flag", "value"]
         expected = {
             "xcl": ["layer.exe", "run", "Game.exe", "--flag", "value"],
@@ -156,6 +158,7 @@ class RecipeTests(unittest.TestCase):
             "scarlett_3070": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
             "nvidia": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "tuff": ["layer.exe", "play", "Game.exe", "--flag", "value"],
+            "xmem": ["env", "GAME=Games", "bash", "run.sh", "play", "CONSOLE=series-s", "--flag", "value"],
             "nvidia_rt": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "tuxbox": ["python", "tuxbox.py", "run", "--flag", "value", "Game.exe"],
         }
@@ -509,6 +512,38 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(linux.run_env, (("VICTORY_LOG", "info,streamline=off"),))
         self.assertTrue(linux.streamline and linux.native_d3dcompiler and linux.warmup_pipelines)
 
+    def test_xmem_runs_its_own_scripts_with_settings_as_words(self):
+        project = next(project for project in PROJECTS if project.key == "xmem")
+        self.assertEqual(project.repository, "https://github.com/lobomfz/VIctory-xmem")
+        self.assertEqual(set(project.recipes), {"linux"})
+        recipe = project.recipes["linux"]
+        self.assertEqual([step.command[:2] for step in recipe.steps], [("bash", "setup.sh"), ("bash", "-c")])
+        self.assertIn("./setup.sh fsr4 ||", recipe.steps[1].command[2])
+        runner = Runner(self.output.append)
+        dump = self.game.parent
+        choices = {"output": "3840x2160", "rt": "on", "fsr_4k": "quality", "mute": "mute"}
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(self.library, "revision", return_value="fixture"),
+            patch.object(runner, "run") as run,
+        ):
+            self.library.launch(project, str(dump), None, runner, console_mode="series-s", choices=choices,
+                                options="VICTORY_AMBIENT_FILTER=3 DXVK_HUD=fps")
+            command, env = run.call_args.args[0], run.call_args.kwargs["env"]
+            self.assertEqual(command[:6], ["env", f"GAME={dump}", "bash", "run.sh", "play", "CONSOLE=series-s"])
+            # run.sh clears VICTORY_* and sets what follows its mode: the settings go there, the user's last.
+            self.assertEqual(command[6:], ["VICTORY_OUTPUT=3840x2160", "VICTORY_FSR_4K=quality",
+                                           "VICTORY_BVH_BUILDER=1", "VICTORY_AMBIENT_FILTER=3"])
+            self.assertEqual((env["MUTE"], env["DXVK_HUD"]), ("1", "fps"))
+            self.assertFalse(any(key.startswith("VICTORY_") and key in ("VICTORY_OUTPUT", "VICTORY_BVH_BUILDER")
+                                 for key in env if env[key] != os.environ.get(key)))
+
+            self.library.warm_up(project, str(self.game), None, runner, choices={"rt": "on"}, jobs=4, pipelines=True)
+            commands = [call.args[0] for call in run.call_args_list[-2:]]
+        self.assertEqual([command[4] for command in commands], ["shaders", "warm"])
+        self.assertTrue(all(command[1] == f"GAME={dump}" and command[-1] == "VICTORY_BVH_BUILDER=1"
+                            and "--jobs" not in command for command in commands))
+
     def test_pipelines_are_made_only_when_asked(self):
         project = next(project for project in PROJECTS if project.key == "nvidia_rt")
         runner = Runner(self.output.append)
@@ -528,7 +563,7 @@ class LibraryTests(unittest.TestCase):
         first, second = (call.kwargs["env"] for call in run.call_args_list)
         self.assertEqual(first["VICTORY_PIPELINE_SLOW_WORKERS"], second["VICTORY_PIPELINE_SLOW_WORKERS"])
         kinds = {project.key: bool(project.recipes[next(iter(project.recipes))].warmup_pipelines) for project in PROJECTS}
-        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "nvidia", "tuff", "nvidia_rt"])
+        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "nvidia", "tuff", "xmem", "nvidia_rt"])
 
     def test_warm_up_runs_with_the_launch_environment_and_worker_count(self):
         revision = self.build()

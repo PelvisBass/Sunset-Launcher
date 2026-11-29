@@ -72,6 +72,9 @@ class Recipe:
     # A launch command that replaces the VICTORY_* environment with its own takes its settings as arguments:
     # launch_env and Launch options' VICTORY_* entries are passed as `<settings_arg> NAME=VALUE` before {options}.
     settings_arg: str = ""
+    # A launch script that clears VICTORY_* itself and takes settings as bare NAME=VALUE words after its mode: the
+    # same settings go there, for a warm-up as well as a launch.
+    settings_words: bool = False
     # Environment the layer reads before it applies its settings: always passed as environment, never as settings_arg.
     run_env: tuple[tuple[str, str], ...] = ()
     # Game settings picked in the launcher. An in-game menu that saves the same settings to menu_file (under
@@ -733,6 +736,83 @@ TUFF_RECIPES = {
 }
 
 
+XMEM_REPOSITORY = "https://github.com/lobomfz/VIctory-xmem"
+# VIctory on Linux with an AMD card: a patched RADV maps the title's memory straight into the GPU. Its own setup.sh
+# fetches and builds Mesa, vkd3d-proton, a wineserver for the Wine it finds (Proton when there is one), the Windows
+# SDK and VIctory, and run.sh runs it in its own prefix, without network, under a memory cap. Everything stays in the
+# checkout: deps/ for the builds, local/ for the prefix, caches, saves and logs.
+XMEM_RUN = ("env", "GAME={game_dir}", "bash", "run.sh")
+XMEM_CHOICES = (
+    Choice("output", "Output", tuple(
+        Option(size, label, settings=(("VICTORY_OUTPUT", size),)) for size, label in (
+            ("2560x1440", "2560 × 1440"), ("1920x1080", "1920 × 1080"), ("3840x2160", "3840 × 2160 (4K)"),
+            ("1664x936", "1664 × 936"), ("1280x720", "1280 × 720"), ("native", "The title's own"),
+        )
+    ), tip="The size the title renders and shows (VICTORY_OUTPUT)."),
+    Choice("render_scale", "Render scale", (
+        Option("default", "The title's (2/3)"),
+        Option("1.0", "Full (1.0)", settings=(("VICTORY_RENDER_SCALE", "1.0"),)),
+        Option("0.85", "0.85", settings=(("VICTORY_RENDER_SCALE", "0.85"),)),
+        Option("0.75", "0.75", settings=(("VICTORY_RENDER_SCALE", "0.75"),)),
+    ), tip="The title's own upscaler's scale on Series X (VICTORY_RENDER_SCALE). Upstream tested 1.0."),
+    Choice("fsr_4k", "FSR 4 to 4K", (
+        Option("off", "Off"),
+        *(Option(mode, mode.title(), settings=(("VICTORY_FSR_4K", mode),)) for mode in ("quality", "balanced", "performance")),
+    ), tip="AMD FSR 4 up to 3840 × 2160 on Series X (VICTORY_FSR_4K). Needs the FSR 4 files, which the build fetches "
+           "when it finds a Steam Proton for AMD's bridge DLL."),
+    Choice("rt", "Ray tracing", (
+        Option("off", "Off"),
+        Option("on", "On", settings=(("VICTORY_BVH_BUILDER", "1"),)),
+    ), tip="The game's own ray tracing (VICTORY_BVH_BUILDER)."),
+    Choice("mute", "Sound", (
+        Option("on", "On"),
+        Option("mute", "Muted", settings=(("MUTE", "1"),)),
+    ), tip="Muted plays into a silent PulseAudio or PipeWire sink of its own (needs pactl)."),
+)
+XMEM_RECIPES = {
+    "linux": Recipe(
+        dependencies=(
+            "bash", "curl", "unzip", "tar", "xz", "python3", "ninja", "glslangValidator", "clang-cl", "lld-link",
+            "llvm-lib", "x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-strip", "widl", "cargo", "rustup", "make",
+            "flex", "bison", "systemd-run", "unshare",
+        ),
+        steps=(
+            Step(("bash", "setup.sh"), "Build Mesa, vkd3d-proton, wineserver and VIctory-xmem (setup.sh)"),
+            # FSR 4's files, for VICTORY_FSR_4K: AMD's upscaler, its driver part and Proton's bridge DLL. Without a
+            # Steam Proton the step says so and the build stands.
+            Step(("bash", "-c", "./setup.sh fsr4 || echo 'FSR 4 skipped: setup.sh fsr4 needs a Proton (PROTON=/path in run.conf)'"),
+                 "Fetch FSR 4 (setup.sh fsr4)"),
+        ),
+        artifact="target/x86_64-pc-windows-msvc/release/victory.exe",
+        command=(*XMEM_RUN, "play", "CONSOLE={console_mode}", "{options}"),
+        runtime="managed",
+        requirements=(
+            "Install Rust with rustup, clang-cl, lld-link and llvm-lib (LLVM), MinGW-w64 with widl, ninja, "
+            "glslangValidator, make, flex, bison, curl, unzip, xz and Python 3 with venv. setup.sh fetches the "
+            "Windows SDK, Mesa and vkd3d-proton itself.",
+            "It runs through a Steam Proton it finds (Proton - Experimental, GE-Proton or proton-cachyos), else the "
+            "system Wine, for which it builds a patched wineserver. It needs systemd-run --user and unprivileged "
+            "user namespaces (unshare).",
+            "For an AMD Radeon card: the patched RADV is AMD's Vulkan driver.",
+        ),
+        launch_note=(
+            "For AMD cards. Choose the game's dump folder (or its executable). The first launch prepares every "
+            "pipeline before the game opens: several minutes and about 6 GiB of cache; launch again to resume. "
+            "Saves, caches and logs stay in the build folder's local/."
+        ),
+        options_hint="e.g. VICTORY_AMBIENT_FILTER=2 · other run.sh VAR=value settings",
+        launch_url=f"{XMEM_REPOSITORY}#run",
+        rust_target="x86_64-pc-windows-msvc",
+        settings_words=True,
+        console_modes=("series-x", "series-s"),
+        choices=XMEM_CHOICES,
+        warmup=(*XMEM_RUN, "shaders", "{options}"),
+        warmup_progress="count",
+        warmup_pipelines=(*XMEM_RUN, "warm", "{options}"),
+    ),
+}
+
+
 PROJECTS = (
     Project(
         key="xcl",
@@ -824,6 +904,16 @@ PROJECTS = (
         recipes=TUFF_RECIPES,
         game_input="file",
         accent="#e3a6f0",
+    ),
+    Project(
+        key="xmem",
+        name="VIctory-xmem",
+        description="VIctory for AMD cards on Linux: a patched RADV maps the title's memory straight into the GPU.",
+        repository=XMEM_REPOSITORY,
+        setup_url=f"{XMEM_REPOSITORY}#run",
+        recipes=XMEM_RECIPES,
+        game_input="either",
+        accent="#ff8f7a",
     ),
     Project(
         key="nvidia_rt",
