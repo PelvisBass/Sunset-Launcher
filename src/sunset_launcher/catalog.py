@@ -1,5 +1,6 @@
 """Upstream build and launch recipes for the launcher library."""
 
+import os
 from dataclasses import dataclass, replace
 from typing import Literal
 
@@ -813,6 +814,43 @@ XMEM_RECIPES = {
 }
 
 
+MIRANDA_REPOSITORY = "https://github.com/OBERON-gg/miranda"
+# A VIctory-NVIDIA fork with its history kept, at work on picture faults and memory. Its `play` takes the same
+# options as VIctory-NVIDIA's (no FSR 4) and sets most of its launcher's switches itself. What only its script
+# launcher (scripts\\play-foxhound.ps1) adds: fills kept in order on the card, and larger worker pools on CPUs with
+# 16 or more logical processors (from 24, more land threads).
+_CPUS = os.cpu_count() or 0
+MIRANDA_LAUNCH_ENV = (("VICTORY_PLACED_ORDER", "1"),) + ((
+    ("VICTORY_THIN_THREADS", "12"), ("VICTORY_UNDER_THREADS", "8"), ("VICTORY_LAND_THREADS", "8" if _CPUS >= 24 else "6"),
+) if _CPUS >= 16 else ())
+MIRANDA_CHOICES = tuple(
+    # No FSR 4 in this fork's `play`.
+    replace(choice, options=choice.options[:3]) if choice is FG_TYPE_CHOICE else choice
+    for choice in NVIDIA_CHOICES
+) + (
+    Choice("window_copies", "Memory windows", (
+        Option("two", "Two copies (default)"),
+        Option("one", "One copy on the card (experimental)", settings=(("VICTORY_WINDOWS_BAR_MB", "12288"),)),
+    ), tip="VICTORY_WINDOWS_BAR_MB=12288: one copy of each window of title memory, on the card, which the CPU writes "
+           "directly. Miranda measured 4-8 GB less committed memory in one scene; it is off upstream while a wall "
+           "paint fault is looked into."),
+    Choice("fp16", "FP16 rounding modes", (
+        Option("off", "Off"),
+        Option("on", "On (experimental)", settings=(("VICTORY_FP16_ROUND_MODES", "1"),)),
+    ), tip="Shaders keep the console's FP16 rounding modes (VICTORY_FP16_ROUND_MODES). Changes about 7 % of shaders, "
+           "mostly in hair; which picture is closer is not known yet. Changes the shader cache."),
+)
+MIRANDA_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(replace(recipe.steps[0], label="Build Miranda"),),
+        launch_env=MIRANDA_LAUNCH_ENV,
+        choices=MIRANDA_CHOICES,
+    )
+    for host, recipe in NVIDIA_RECIPES.items()
+}
+
+
 PROJECTS = (
     Project(
         key="xcl",
@@ -914,6 +952,16 @@ PROJECTS = (
         recipes=XMEM_RECIPES,
         game_input="either",
         accent="#ff8f7a",
+    ),
+    Project(
+        key="miranda",
+        name="Miranda",
+        description="VIctory-NVIDIA fork at work on picture faults and memory, with larger worker pools on big CPUs.",
+        repository=MIRANDA_REPOSITORY,
+        setup_url=f"{MIRANDA_REPOSITORY}#quick-start-how-to-run-it",
+        recipes=MIRANDA_RECIPES,
+        game_input="file",
+        accent="#8fc7ff",
     ),
     Project(
         key="nvidia_rt",

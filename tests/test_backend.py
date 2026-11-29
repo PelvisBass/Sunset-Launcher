@@ -44,7 +44,7 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton"],
+                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -52,7 +52,7 @@ class RecipeTests(unittest.TestCase):
                 {"xcl": "native", "victory": "native", "tuxbox": None, "hyphennn": "native",
                  "dexnom": "native", "cool_fox": "native", "scarlett_3070": "native", "nvidia": "native",
                  "tuff": "native", "xmem": None,
-                 "nvidia_rt": "native"},
+                 "miranda": "native", "nvidia_rt": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
             self.assertTrue(all(recipe_for(project) is None for project in PROJECTS))
@@ -115,7 +115,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(kinds, {
             "xcl": {"total"}, "victory": {"file"}, "tuxbox": {"none"}, "cool_fox": {"count"},
             "scarlett_3070": {"count"}, "nvidia": {"count"}, "tuff": {"count"},
-            "xmem": {"count"}, "nvidia_rt": {"count"},
+            "xmem": {"count"}, "miranda": {"count"}, "nvidia_rt": {"count"},
         })
         values = {"artifact": "layer.exe", "game": "Game.exe", "game_dir": "Games", "venv_python": "python"}
         self.assertEqual(expand_command(recipe_for_host("xcl", "linux").warmup, values),
@@ -158,6 +158,7 @@ class RecipeTests(unittest.TestCase):
             "scarlett_3070": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
             "nvidia": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "tuff": ["layer.exe", "play", "Game.exe", "--flag", "value"],
+            "miranda": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "xmem": ["env", "GAME=Games", "bash", "run.sh", "play", "CONSOLE=series-s", "--flag", "value"],
             "nvidia_rt": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "tuxbox": ["python", "tuxbox.py", "run", "--flag", "value", "Game.exe"],
@@ -544,6 +545,29 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(all(command[1] == f"GAME={dump}" and command[-1] == "VICTORY_BVH_BUILDER=1"
                             and "--jobs" not in command for command in commands))
 
+    def test_miranda_adds_its_launchers_switches_and_experiments(self):
+        project = next(project for project in PROJECTS if project.key == "miranda")
+        self.assertEqual(project.repository, "https://github.com/OBERON-gg/miranda")
+        runner = Runner(self.output.append)
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.object(self.library, "revision", return_value="fixture"),
+            patch.object(runner, "run") as run,
+        ):
+            self.library.launch(project, str(self.game), None, runner,
+                                choices={"window_copies": "one", "fp16": "on", "fg_type": "fsr", "rt": "on"})
+            command = run.call_args.args[0]
+        settings = [command[index + 1] for index, part in enumerate(command) if part == "--set"]
+        self.assertEqual(settings[0], "VICTORY_PLACED_ORDER=1")
+        for expected in ("VICTORY_WINDOWS_BAR_MB=12288", "VICTORY_FP16_ROUND_MODES=1", "VICTORY_BVH_BUILDER=1"):
+            self.assertIn(expected, settings)
+        self.assertEqual(command[command.index("--fg-type") + 1], "fsr")
+        fg_type = next(choice for choice in project.recipes["windows"].choices if choice.key == "fg_type")
+        self.assertEqual([option.value for option in fg_type.options], ["auto", "dlss", "fsr"])  # No FSR 4 here
+        # Larger worker pools only where the CPU has 16 or more logical processors, as its script launcher does.
+        threads = dict(project.recipes["windows"].launch_env).get("VICTORY_THIN_THREADS")
+        self.assertEqual(threads, "12" if (os.cpu_count() or 0) >= 16 else None)
+
     def test_pipelines_are_made_only_when_asked(self):
         project = next(project for project in PROJECTS if project.key == "nvidia_rt")
         runner = Runner(self.output.append)
@@ -563,7 +587,7 @@ class LibraryTests(unittest.TestCase):
         first, second = (call.kwargs["env"] for call in run.call_args_list)
         self.assertEqual(first["VICTORY_PIPELINE_SLOW_WORKERS"], second["VICTORY_PIPELINE_SLOW_WORKERS"])
         kinds = {project.key: bool(project.recipes[next(iter(project.recipes))].warmup_pipelines) for project in PROJECTS}
-        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "nvidia", "tuff", "xmem", "nvidia_rt"])
+        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt"])
 
     def test_warm_up_runs_with_the_launch_environment_and_worker_count(self):
         revision = self.build()
