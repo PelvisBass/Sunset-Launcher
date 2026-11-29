@@ -85,6 +85,21 @@ STREAMLINE = Archive(
     ),
 )
 
+# DLSS Ray Reconstruction's two files, from the same release into the same folder. VIctory-NVIDIA-RT loads them
+# when Ray Reconstruction is on, and only from the folder VICTORY_STREAMLINE_DIR names, which is this one.
+STREAMLINE_RR = Archive(
+    label="NVIDIA DLSS Ray Reconstruction 2.14.16",
+    url=STREAMLINE.url,
+    folder=STREAMLINE.folder,
+    size_text="about 46 MB",
+    members=(
+        Member("bin/x64/sl.dlss_d.dll", "sl.dlss_d.dll",
+               "8dff36fd063094eb1f659e8d4dcd52c7423859a9c4a3df3796084c48412d60ac"),
+        Member("bin/x64/nvngx_dlssd.dll", "nvngx_dlssd.dll",
+               "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee"),
+    ),
+)
+
 # Where Linux distributions keep their certificate bundle. A bundled OpenSSL looks where its build system kept it.
 _CA_BUNDLES = (
     "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",

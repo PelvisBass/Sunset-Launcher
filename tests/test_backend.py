@@ -426,10 +426,10 @@ class LibraryTests(unittest.TestCase):
             self.assertIn("VICTORY_RT_NATIVE=1", settings)
             self.assertIn("VICTORY_FULLSCREEN=1", settings)
             self.assertNotIn("VICTORY_PIPELINE_SLOW_WORKERS=8", settings)  # Plain leaves PLAY.cmd's fast settings out
-            # The menu's saves for these settings go; its others, such as the frame generation type, stay.
-            self.assertEqual(menu.read_bytes(), b"VICTORY_MENU_FG_TYPE=fsr\r\n")
-            # Including the menu's older ray tracing, so the launcher's choice of the native one decides.
-            self.assertIn("replace 3 saved by the in-game menu", "".join(self.output))
+            # The menu's saves for these settings go, the frame generation type and older ray tracing too.
+            self.assertEqual(menu.read_bytes(), b"")
+            self.assertIn("replace 4 saved by the in-game menu", "".join(self.output))
+            self.assertIn("--ray-reconstruction", command)  # On with DLSS, as PLAY.cmd starts
 
             self.library.warm_up(project, str(self.game), None, runner, choices={"rt": "on"})
             command, env = run.call_args.args[0], run.call_args.kwargs["env"]
@@ -443,8 +443,9 @@ class LibraryTests(unittest.TestCase):
         local = self.root / "LocalAppData"
         menu = local / "victory" / "victory-settings.txt"
         menu.parent.mkdir(parents=True)
-        menu.write_bytes(b"VICTORY_MENU_S_RES=360\r\nVICTORY_MENU_FG_TYPE=fsr\r\nVICTORY_BVH_BUILDER=\r\n")
-        choices = {"console": "series-s", "dlss": "ultraperformance", "framegen": "ready", "rt": "on", "window": "full"}
+        menu.write_bytes(b"VICTORY_MENU_S_RES=360\r\nVICTORY_MENU_FG_TYPE=fsr\r\nVICTORY_BVH_BUILDER=\r\nVICTORY_PANEL=1\r\n")
+        choices = {"console": "series-s", "dlss": "ultraperformance", "framegen": "ready", "rt": "on", "window": "full",
+                   "fg_type": "fsr4"}
         with (
             patch.object(sys, "platform", "win32"),
             patch.dict(os.environ, {"LOCALAPPDATA": str(local)}),
@@ -460,7 +461,8 @@ class LibraryTests(unittest.TestCase):
             self.assertIn("VICTORY_BVH_BUILDER=1", settings)
             self.assertIn("VICTORY_FULLSCREEN=1", settings)
             self.assertFalse(any(setting.startswith("VICTORY_RT_NATIVE") for setting in settings))
-            self.assertEqual(menu.read_bytes(), b"VICTORY_MENU_FG_TYPE=fsr\r\n")
+            self.assertEqual(command[command.index("--fg-type") + 1], "fsr4")
+            self.assertEqual(menu.read_bytes(), b"VICTORY_PANEL=1\r\n")
 
             self.library.launch(project, str(self.game), None, runner, choices={})
             command = run.call_args.args[0]

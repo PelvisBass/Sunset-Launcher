@@ -120,7 +120,7 @@ class DesktopTests(unittest.TestCase):
                 self.assertFalse(window.choices_box.isHidden())
                 self.assertEqual(window.choices_summary.text(), "")
                 controls = window.choice_controls
-                self.assertEqual(len(controls), 11)
+                self.assertEqual(len(controls), 15)
                 self.assertNotIsInstance(controls["console"], QComboBox)  # Two options: buttons
                 self.assertEqual((controls["console"].currentData(), controls["dlss"].currentData()), ("series-x", "quality"))
                 for key, value in (("console", "series-s"), ("dlss", "performance"), ("rt", "on")):

@@ -873,6 +873,9 @@ class Library:
             else:
                 runner.output("Microsoft's D3DCompiler is missing, so Wine's own is used. Series S may not draw.\n")
         if recipe.streamline and (sdk := downloads.ready(downloads.STREAMLINE, root)) is not None:
+            # NVIDIA's files were agreed to and fetched; a build from before Ray Reconstruction lacks its two.
+            if recipe.ray_reconstruction and downloads.ready(downloads.STREAMLINE_RR, root) is None:
+                self._fetch(downloads.STREAMLINE_RR, runner, timeout=120)
             extra_env["VICTORY_STREAMLINE_DIR"] = proton_game_path(sdk) if recipe.runtime == "proton" else str(sdk)
         return extra_env
 
@@ -889,7 +892,11 @@ class Library:
 
     def needs_dlss_files(self, project: Project) -> bool:
         recipe = recipe_for(project)
-        return recipe is not None and recipe.streamline and downloads.ready(downloads.STREAMLINE, self.downloads_root()) is None
+        if recipe is None or not recipe.streamline:
+            return False
+        root = self.downloads_root()
+        return downloads.ready(downloads.STREAMLINE, root) is None or (
+            recipe.ray_reconstruction and downloads.ready(downloads.STREAMLINE_RR, root) is None)
 
     def fetch_layer_files(self, project: Project, runner: Runner, *, dlss: bool = False) -> None:
         """After a build: fetch what the layer loads at run time. A failure leaves the build as it is."""
@@ -899,8 +906,9 @@ class Library:
         if recipe.native_d3dcompiler and recipe.runtime == "proton" and self._fetch(downloads.D3DCOMPILER, runner):
             downloads.place(downloads.D3DCOMPILER, self.downloads_root(), "d3dcompiler_47.dll",
                             self._artifact(project, recipe).parent)
-        if recipe.streamline and dlss:
-            self._fetch(downloads.STREAMLINE, runner, timeout=120)
+        if recipe.streamline and dlss and self._fetch(downloads.STREAMLINE, runner, timeout=120) \
+                and recipe.ray_reconstruction:
+            self._fetch(downloads.STREAMLINE_RR, runner, timeout=120)
 
     def menu_file(self, project: Project, recipe: Recipe) -> Path | None:
         """Where the layer's in-game menu saves its settings: inside the Proton prefix, or on Windows itself."""

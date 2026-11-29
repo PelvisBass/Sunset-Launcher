@@ -83,6 +83,8 @@ class Recipe:
     native_d3dcompiler: bool = False
     # NVIDIA's Streamline and DLSS files, fetched after the user agrees and named by VICTORY_STREAMLINE_DIR.
     streamline: bool = False
+    # With streamline: also DLSS Ray Reconstruction's two files, fetched with the others.
+    ray_reconstruction: bool = False
 
 
 @dataclass(frozen=True)
@@ -444,48 +446,70 @@ NVIDIA_RT_FAST = (
     ("VICTORY_PIPELINE_PIECES_ONLY", "graphics"), ("VICTORY_REFRESH_SET", "1"), ("VICTORY_TITLE_WRITE_RANGE", "1"),
     ("VICTORY_UNDER_PARTS", "1"), ("VICTORY_SEND_THREAD", "1"),
 )
-# PLAY.cmd's ten questions, as `play` options and switches. Ray tracing is a choice of its own here.
+# Shared by the VIctory-NVIDIA family, whose `play` takes the same console and frame cap options.
+CONSOLE_CHOICE = Choice("console", "Console", (
+    Option("series-x", "Series X"), Option("series-s", "Series S", args=("--series-s",)),
+), tip="Series S renders at 1280x720 inside: faster and much softer. For weaker cards.")
+FPS_CHOICE = Choice("fps", "Frame cap", tuple(
+    Option(cap, label, args=("--fps", cap))
+    for cap, label in (("1000", "None"), ("30", "30 (the game's own)"), ("60", "60"), ("120", "120"), ("144", "144"))
+))
+# `play --fg-type`, the F1 menu's FRAME GEN TYPE.
+FG_TYPE_CHOICE = Choice("fg_type", "Frame generation type", (
+    Option("auto", "Auto", args=("--fg-type", "auto")),
+    Option("dlss", "DLSS", args=("--fg-type", "dlss")),
+    Option("fsr", "AMD FSR 3", args=("--fg-type", "fsr")),
+    Option("fsr4", "AMD FSR 4 (experimental, 2x at most)", args=("--fg-type", "fsr4")),
+), tip="Auto: DLSS frame generation on an RTX 40 or later, else FSR 3. FSR 3 needs DLSS upscaling on and AMD's "
+       "FidelityFX files, which `victory.exe get-fsr` fetches into %LOCALAPPDATA%\\victory; the launcher does not "
+       "fetch them.")
+# PLAY.cmd's questions, as `play` options and switches, with what `play` and the F1 menu take beyond them.
 NVIDIA_RT_CHOICES = (
-    Choice("console", "Console", (
-        Option("series-x", "Series X"), Option("series-s", "Series S", args=("--series-s",)),
-    ), tip="Series S renders at 1280x720 inside: faster and much softer. For weaker cards."),
+    CONSOLE_CHOICE,
     Choice("resolution", "Resolution", (
         Option("1440", "2560 × 1440", args=("--res", "1440")),
         Option("1080to1440", "1080p upscaled to 1440p", args=("--res", "1080to1440")),
         Option("4k", "3840 × 2160 (4K)", args=("--res", "4k")),
         Option("wide", "5120 × 1440 (32:9)", args=("--res", "wide")),
         Option("ultrawide", "3440 × 1440 (21:9)", args=("--res", "ultrawide")),
-    ), tip="The output size. Series X only: Series S keeps its own."),
+    ), tip="The output size. Series X only: Series S keeps its own. Another width 1440 high: "
+           "VICTORY_DISPLAY_WIDE=<width>x1440 in Launch options."),
     Choice("window", "Window", (
         Option("full", "Fullscreen", settings=(("VICTORY_FULLSCREEN", "1"),)),
-        Option("window", "Windowed", settings=(("VICTORY_FULLSCREEN", "0"),)),
+        Option("window", "Windowed"),
     )),
     Choice("dlss", "DLSS", (
         Option("quality", "Quality", args=("--dlss", "quality")),
         Option("balanced", "Balanced", args=("--dlss", "balanced")),
         Option("performance", "Performance", args=("--dlss", "performance")),
+        Option("ultraperformance", "Ultra performance", args=("--dlss", "ultraperformance")),
         Option("dlaa", "DLAA (native, slowest)", args=("--dlss", "dlaa")),
         Option("off", "Off (the game's upscaling)", args=("--dlss", "off")),
     ), tip="Needs NVIDIA's DLSS files, which the launcher offers to download when it builds."),
+    Choice("rr", "Ray Reconstruction", (
+        Option("on", "On", args=("--ray-reconstruction",)),
+        Option("off", "Off", args=("--no-ray-reconstruction",)),
+    ), tip="DLSS Ray Reconstruction in place of Super Resolution, drawn in the world at 16:9 and 32:9. Needs DLSS "
+           "on, and NVIDIA's two files for it, which the launcher downloads with the DLSS files."),
     Choice("framegen", "Frame generation", (
         Option("ready", "Ready, switched on with F1"),
         *(Option(str(times), f"{times}x", args=("--framegen", str(times))) for times in range(2, 7)),
         Option("none", "Not loaded", args=("--no-framegen-ready",)),
     ), tip="DLSS frame generation needs an RTX 40 or later; 3x to 6x need an RTX 50. Not loaded leaves a little "
            "more memory for textures."),
+    FG_TYPE_CHOICE,
     Choice("reflex", "NVIDIA Reflex", (
         Option("boost", "On + boost", settings=(("VICTORY_REFLEX", "boost"),)),
         Option("on", "On", settings=(("VICTORY_REFLEX", "on"),)),
         Option("off", "Off"),
     ), tip="Lower input lag. Frame generation turns it on anyway."),
     Choice("hdr", "HDR10", (
-        Option("off", "Off", settings=(("VICTORY_HDR", "0"),)),
-        Option("on", "On", settings=(("VICTORY_HDR", "1"),)),
-    ), tip="Turn HDR on in the system first."),
-    Choice("fps", "Frame cap", tuple(
-        Option(cap, label, args=("--fps", cap))
-        for cap, label in (("1000", "None"), ("30", "30"), ("60", "60"), ("120", "120"), ("144", "144"))
-    )),
+        Option("off", "Off"),
+        *(Option(nits, f"On, paper white {nits} nits" + (" (recommended)" if nits == "203" else ""),
+                 args=("--hdr",) + (() if nits == "203" else ("--hdr-white", nits)))
+          for nits in ("203", "80", "100", "120", "160", "250", "300", "400")),
+    ), tip="Turn HDR on in the system first. Paper white is how bright menus, text and any SDR picture are."),
+    FPS_CHOICE,
     Choice("interface", "Ultrawide interface", (
         Option("band", "16:9 in the middle"),
         Option("stretch", "Stretched", settings=(("VICTORY_UI_LETTERBOX", "0"),)),
@@ -494,19 +518,40 @@ NVIDIA_RT_CHOICES = (
         Option("fast", "Fast", settings=NVIDIA_RT_FAST),
         Option("plain", "Plain"),
     ), tip="Fast: pipelines from pieces and a parallel submitting thread. Plain: the upstream release's settings."),
+    # PLAY.cmd's speed question's ray tracing modes, and the F1 menu's check modes.
     Choice("rt", "Ray tracing", (
         Option("off", "Off"),
-        Option("on", "On (experimental)", settings=(("VICTORY_RT_NATIVE", "1"),)),
-    ), tip="This fork's native ray tracing: the game's own, on the RTX cores (VICTORY_RT_NATIVE). Experimental, and "
-           "much slower for now. The older path, the F1 menu's \"RAY TRACING (SLOW, BROKEN)\", is turned off."),
+        # "on", as this launcher saved it before the RTX modes: the same mode.
+        Option("on", "The game's own, emulated (experimental)", settings=(("VICTORY_RT_NATIVE", "1"),)),
+        *(Option(mode, label, settings=(("VICTORY_RT_NATIVE", "1"), ("VICTORY_RT_HW", hw))) for mode, label, hw in (
+            ("native-card", "RTX cores, native with the card's triangle (experimental)", "native-card"),
+            ("native", "RTX cores, native (experimental)", "native"),
+            ("guided", "RTX cores, guided (experimental)", "1"),
+            ("bound", "RTX cores, bound only (experimental, the older mode)", "bound"),
+            ("check-native", "RTX cores, check native (measuring, slow)", "check-native"),
+            ("check-guided", "RTX cores, check guided (measuring, slow)", "check-guided"),
+            ("check", "RTX cores, check (measuring, slow)", "check"),
+        )),
+    ), tip="The title's own ray tracing: more light and reflections, a lower frame rate. Emulated walks it in "
+           "shaders; the RTX modes send the walks to the card's ray tracing cores. The check modes count into the "
+           "log."),
+    Choice("rt_mask", "Ray tracing walk mask", (
+        Option("off", "Off"),
+        Option("on", "On", settings=(("VICTORY_RT_HW_MASK", "1"),)),
+    ), tip="The native RTX modes skip the instances the walk itself would skip by its mask. Native modes only; if "
+           "check native counts a mask wrong, leave it off."),
+    Choice("bvh", "Older ray tracing", (
+        Option("off", "Off"),
+        Option("on", "On (slow, broken)", settings=(("VICTORY_BVH_BUILDER", "1"),)),
+    ), tip="The F1 menu's RAY TRACING (SLOW, BROKEN), the structure builder of the base fork."),
 )
-# What the F1 menu saves for these settings; PLAY.cmd takes the same out before each start. The menu's older
-# "RAY TRACING (SLOW, BROKEN)", VICTORY_BVH_BUILDER, goes too: the Ray tracing choice is the fork's native path,
-# VICTORY_RT_NATIVE, and Off should mean neither.
+# What the F1 menu saves for these settings; PLAY.cmd takes the same out before each start, and the launcher also
+# the frame generation type, the walk mask and the older ray tracing, which it offers too.
 NVIDIA_RT_MENU_KEYS = (
-    "VICTORY_MENU_RES", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FPS", "VICTORY_MENU_CONSOLE",
-    "VICTORY_HDR", "VICTORY_DISPLAY_WIDE", "VICTORY_RT_NATIVE", "VICTORY_BVH_BUILDER", "VICTORY_UI_LETTERBOX",
-    "VICTORY_FULLSCREEN", "VICTORY_REFLEX",
+    "VICTORY_MENU_RES", "VICTORY_MENU_DLSS", "VICTORY_DLSS_RR", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FPS",
+    "VICTORY_MENU_CONSOLE", "VICTORY_HDR", "VICTORY_HDR_WHITE", "VICTORY_DISPLAY_WIDE", "VICTORY_RT_NATIVE",
+    "VICTORY_RT_HW", "VICTORY_UI_LETTERBOX", "VICTORY_FULLSCREEN", "VICTORY_REFLEX", "VICTORY_MENU_FG_TYPE",
+    "VICTORY_RT_HW_MASK", "VICTORY_BVH_BUILDER",
 )
 # PLAY.cmd's loading fix, always on.
 NVIDIA_RT_LAUNCH_ENV = (("VICTORY_PIPELINE_SAMPLER_TABLE", "1"),)
@@ -517,6 +562,7 @@ NVIDIA_RT_RECIPES = {
         command=("{artifact}", "play", "{game}", "{options}"),
         settings_arg="--set",
         streamline=True,
+        ray_reconstruction=True,
         # The first start of a new build plays briefly, then restarts itself through PowerShell, which Proton
         # does not have: the game would just close. A later start runs at full speed anyway.
         launch_env=NVIDIA_RT_LAUNCH_ENV + ((("VICTORY_WARMUP_RESTART", "0"),) if host == "linux" else ()),
@@ -552,7 +598,7 @@ NVIDIA_REPOSITORY = "https://github.com/trustno1-coder/VIctory-NVIDIA"
 # console, picture, DLSS, frame generation, frame cap, window and ray tracing win over play's options, so the
 # launcher clears them before each start.
 NVIDIA_CHOICES = (
-    NVIDIA_RT_CHOICES[0],
+    CONSOLE_CHOICE,
     Choice("resolution", "Resolution", (
         Option("1440", "2560 × 1440", args=("--res", "1440")),
         Option("1080to1440", "1080p upscaled to 1440p", args=("--res", "1080to1440")),
@@ -577,7 +623,8 @@ NVIDIA_CHOICES = (
         *(Option(str(times), f"{times}x", args=("--framegen", str(times))) for times in range(2, 7)),
     ), tip="DLSS frame generation needs an RTX 40 or later; 3x to 6x need an RTX 50. Ready but off still runs "
            "slower than off."),
-    NVIDIA_RT_CHOICES[7],
+    FG_TYPE_CHOICE,
+    FPS_CHOICE,
     Choice("rt", "Ray tracing", (
         Option("off", "Off"),
         Option("on", "On (slower)", settings=(("VICTORY_BVH_BUILDER", "1"),)),
@@ -587,7 +634,7 @@ NVIDIA_CHOICES = (
 # What the F1 menu saves for those settings.
 NVIDIA_MENU_KEYS = (
     "VICTORY_MENU_CONSOLE", "VICTORY_MENU_RES", "VICTORY_MENU_S_RES", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN",
-    "VICTORY_MENU_FPS", "VICTORY_FULLSCREEN", "VICTORY_BVH_BUILDER",
+    "VICTORY_MENU_FPS", "VICTORY_FULLSCREEN", "VICTORY_BVH_BUILDER", "VICTORY_MENU_FG_TYPE",
 )
 NVIDIA_RECIPES = {
     host: replace(
@@ -625,7 +672,7 @@ TUFF_REPOSITORY = "https://github.com/GamingCommunityCC/VIctory-TUFF"
 # --set, as VIctory-NVIDIA's does, and the F1 menu's saved console, picture, DLSS, frame generation, frame cap and
 # its trainer's async compute preference win over play's options, so the launcher clears them before each start.
 TUFF_CHOICES = (
-    NVIDIA_RT_CHOICES[0],
+    CONSOLE_CHOICE,
     Choice("resolution", "Resolution", (
         Option("1440", "2560 × 1440", args=("--res", "1440")),
         Option("1080", "1920 × 1080", args=("--res", "1080")),
@@ -644,16 +691,21 @@ TUFF_CHOICES = (
         *(Option(str(times), f"{times}x", args=("--framegen", str(times))) for times in range(2, 7)),
         Option("none", "Not loaded", args=("--no-framegen-ready",)),
     ), tip="The fork's own runs use 2x. DLSS frame generation needs an RTX 40 or later; 3x to 6x need an RTX 50."),
-    NVIDIA_RT_CHOICES[7],
+    FPS_CHOICE,
     Choice("async", "Async compute", (
         Option("off", "Off"),
         Option("on", "On (experimental)", settings=(("VICTORY_ASYNC_QUEUE", "1"),)),
     ), tip="The title's compute work on a compute queue of its own, beside its drawing, as on the console "
            "(VICTORY_ASYNC_QUEUE). The fork measured 3 to 9 % less time a frame; it is off by default upstream."),
+    Choice("rt", "Ray tracing", (
+        Option("off", "Off"),
+        Option("on", "On (slow, broken)", settings=(("VICTORY_BVH_BUILDER", "1"),)),
+    ), tip="The game's own ray tracing, the F1 menu's RAY TRACING (SLOW, BROKEN): light, shadows and reflections. "
+           "Off, a light estimate stands in."),
 )
 TUFF_MENU_KEYS = (
     "VICTORY_MENU_CONSOLE", "VICTORY_MENU_RES", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FPS",
-    "VICTORY_ASYNC_QUEUE",
+    "VICTORY_ASYNC_QUEUE", "VICTORY_BVH_BUILDER",
 )
 # The fork's recommended start: a frame waits at most 25 ms for pipelines being made, not 500.
 TUFF_LAUNCH_ENV = (("VICTORY_PIPELINE_WAIT_MS", "25"),)

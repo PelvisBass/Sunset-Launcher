@@ -1534,7 +1534,7 @@ class MainWindow(QMainWindow):
         box.setText("Download NVIDIA's DLSS files?")
         box.setInformativeText(
             "DLSS and DLSS frame generation need NVIDIA Streamline 2.14.16: 8 files, about 70 MB, from NVIDIA's own "
-            "GitHub release. They are NVIDIA's files under NVIDIA's license, which is saved beside them, and each is "
+            "GitHub release, and VIctory-NVIDIA-RT's Ray Reconstruction 2 more, about 46 MB. They are NVIDIA's files under NVIDIA's license, which is saved beside them, and each is "
             "checked against the copy the launcher was tested with.\n\n"
             "Without them the game runs with its own upscaling and no frame generation."
         )

@@ -176,7 +176,7 @@ class LayerFileTests(unittest.TestCase):
 
     def fetched(self, archive):
         folder = downloads.folder(archive, self.library.downloads_root())
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
         for member in archive.required():
             (folder / member.name).write_bytes(b"x")
         return folder
@@ -223,6 +223,11 @@ class LayerFileTests(unittest.TestCase):
                 self.assertNotIn("VICTORY_STREAMLINE_DIR", self.library._layer_files(project, recipe, self.runner, {}))
         folder = self.fetched(downloads.STREAMLINE)
         with patch.object(sys, "platform", "linux"):
+            # Ray Reconstruction's two files are still missing: a build fetches them, and a launch does too.
+            self.assertTrue(self.library.needs_dlss_files(project))
+            self.assertFalse(self.library.needs_dlss_files(self.project("nvidia")))
+        self.fetched(downloads.STREAMLINE_RR)
+        with patch.object(sys, "platform", "linux"):
             self.assertFalse(self.library.needs_dlss_files(project))
             env = self.library._layer_files(project, replace(project.recipes["linux"], native_d3dcompiler=False),
                                             self.runner, {})
@@ -237,6 +242,9 @@ class LayerFileTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in fetch.call_args_list], [downloads.D3DCOMPILER])
             fetch.reset_mock()
             self.library.fetch_layer_files(project, self.runner, dlss=True)
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], [downloads.D3DCOMPILER, downloads.STREAMLINE, downloads.STREAMLINE_RR])
+            fetch.reset_mock()
+            self.library.fetch_layer_files(self.project("nvidia"), self.runner, dlss=True)
             self.assertEqual([call.args[0] for call in fetch.call_args_list], [downloads.D3DCOMPILER, downloads.STREAMLINE])
 
     @patch.object(sys, "platform", "linux")
