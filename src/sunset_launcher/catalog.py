@@ -619,6 +619,68 @@ NVIDIA_RECIPES = {
 }
 
 
+TUFF_REPOSITORY = "https://github.com/GamingCommunityCC/VIctory-TUFF"
+# A VIctory-NVIDIA fork from before its window, ultra performance and ray tracing settings, working on smoothness:
+# the title's compute on a compute queue of its own, and shorter waits for pipelines. Its `play` takes settings as
+# --set, as VIctory-NVIDIA's does, and the F1 menu's saved console, picture, DLSS, frame generation, frame cap and
+# its trainer's async compute preference win over play's options, so the launcher clears them before each start.
+TUFF_CHOICES = (
+    NVIDIA_RT_CHOICES[0],
+    Choice("resolution", "Resolution", (
+        Option("1440", "2560 × 1440", args=("--res", "1440")),
+        Option("1080", "1920 × 1080", args=("--res", "1080")),
+        Option("1080to1440", "1080p upscaled to 1440p", args=("--res", "1080to1440")),
+        Option("4k", "3840 × 2160 (4K)", args=("--res", "4k")),
+    ), tip="The output size. Series X only: Series S keeps its own."),
+    Choice("dlss", "DLSS", (
+        Option("quality", "Quality", args=("--dlss", "quality")),
+        Option("balanced", "Balanced", args=("--dlss", "balanced")),
+        Option("performance", "Performance", args=("--dlss", "performance")),
+        Option("dlaa", "DLAA (native, slowest)", args=("--dlss", "dlaa")),
+        Option("off", "Off (the game's upscaling)", args=("--dlss", "off")),
+    ), tip="Needs NVIDIA's DLSS files, which the launcher offers to download when it builds."),
+    Choice("framegen", "Frame generation", (
+        Option("ready", "Ready, switched on with F1"),
+        *(Option(str(times), f"{times}x", args=("--framegen", str(times))) for times in range(2, 7)),
+        Option("none", "Not loaded", args=("--no-framegen-ready",)),
+    ), tip="The fork's own runs use 2x. DLSS frame generation needs an RTX 40 or later; 3x to 6x need an RTX 50."),
+    NVIDIA_RT_CHOICES[7],
+    Choice("async", "Async compute", (
+        Option("off", "Off"),
+        Option("on", "On (experimental)", settings=(("VICTORY_ASYNC_QUEUE", "1"),)),
+    ), tip="The title's compute work on a compute queue of its own, beside its drawing, as on the console "
+           "(VICTORY_ASYNC_QUEUE). The fork measured 3 to 9 % less time a frame; it is off by default upstream."),
+)
+TUFF_MENU_KEYS = (
+    "VICTORY_MENU_CONSOLE", "VICTORY_MENU_RES", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FPS",
+    "VICTORY_ASYNC_QUEUE",
+)
+# The fork's recommended start: a frame waits at most 25 ms for pipelines being made, not 500.
+TUFF_LAUNCH_ENV = (("VICTORY_PIPELINE_WAIT_MS", "25"),)
+TUFF_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(replace(recipe.steps[0], label="Build VIctory-TUFF"),),
+        launch_env=TUFF_LAUNCH_ENV,
+        # Streamline's per-frame Reflex Sync errors under Proton, as for VIctory-NVIDIA. This fork has no
+        # VICTORY_WINDOWS_BUILD, and no Windows 10 Direct3D runtime to offer.
+        run_env=(("VICTORY_LOG", "info,streamline=off"),) if host == "linux" else (),
+        choices=TUFF_CHOICES,
+        menu_keys=TUFF_MENU_KEYS,
+        options_hint="e.g. VICTORY_ASYNC_AB=30 · other play arguments",
+        launch_note=(
+            "Game settings here win over the same ones in the F1 menu, which still sets everything else. "
+            + "Pipelines wait at most 25 ms, as the fork recommends (VICTORY_PIPELINE_WAIT_MS in Launch options "
+              "changes it). Insert opens the fork's trainer. "
+            + "DLSS and frame generation use NVIDIA's files, which the launcher offers to download when it builds."
+            + (" F1 changes that restart the game close it under Proton instead, so start it again."
+               if host == "linux" else "")
+        ),
+    )
+    for host, recipe in NVIDIA_RECIPES.items()
+}
+
+
 PROJECTS = (
     Project(
         key="xcl",
@@ -700,6 +762,16 @@ PROJECTS = (
         recipes=NVIDIA_RECIPES,
         game_input="file",
         accent="#7fd36b",
+    ),
+    Project(
+        key="tuff",
+        name="VIctory-TUFF",
+        description="VIctory-NVIDIA fork working on smoothness: async compute and shorter waits for pipelines.",
+        repository=TUFF_REPOSITORY,
+        setup_url=f"{TUFF_REPOSITORY}#quick-start-how-to-run-it",
+        recipes=TUFF_RECIPES,
+        game_input="file",
+        accent="#e3a6f0",
     ),
     Project(
         key="nvidia_rt",
