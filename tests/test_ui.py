@@ -62,7 +62,7 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertNotIn("tuxbox", window.rows)
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["xcl", "victory", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "nvidia_rt"])
+                                 ["xcl", "victory", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "nvidia", "nvidia_rt"])
                 for key, row in window.rows.items():
                     row.click()
                     self.assertTrue(window.runtime_box.isHidden(), key)
@@ -322,7 +322,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["victory", "xcl", "tuxbox", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "nvidia_rt"])
+                                 ["victory", "xcl", "tuxbox", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "nvidia", "nvidia_rt"])
                 window.project_list.move_row(window.rows["cool_fox"], 0)
                 window.project_list.move_row(window.rows["victory"], len(window.rows))
                 self.assertEqual(window.selected.key, "xcl")
@@ -332,7 +332,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["cool_fox", "xcl", "tuxbox", "hyphennn", "dexnom", "scarlett_3070", "nvidia_rt", "victory"])
+                                 ["cool_fox", "xcl", "tuxbox", "hyphennn", "dexnom", "scarlett_3070", "nvidia", "nvidia_rt", "victory"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
                     start.assert_called_once_with(projects, "update")

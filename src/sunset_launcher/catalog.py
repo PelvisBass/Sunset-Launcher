@@ -546,6 +546,79 @@ NVIDIA_RT_RECIPES = {
 }
 
 
+NVIDIA_REPOSITORY = "https://github.com/trustno1-coder/VIctory-NVIDIA"
+# The fork VIctory-NVIDIA-RT comes from. Its `victory play` (what a double click on victory.exe runs) sets its own
+# switches and clears other VICTORY_* variables, so settings go in as --set as for the RT fork. The F1 menu's saved
+# console, picture, DLSS, frame generation, frame cap, window and ray tracing win over play's options, so the
+# launcher clears them before each start.
+NVIDIA_CHOICES = (
+    NVIDIA_RT_CHOICES[0],
+    Choice("resolution", "Resolution", (
+        Option("1440", "2560 × 1440", args=("--res", "1440")),
+        Option("1080to1440", "1080p upscaled to 1440p", args=("--res", "1080to1440")),
+        Option("4k", "3840 × 2160 (4K)", args=("--res", "4k")),
+    ), tip="The output size. Series X only: on Series S the DLSS mode sets the picture."),
+    Choice("window", "Window", (
+        Option("window", "Windowed"),
+        Option("full", "Fullscreen (no border)", settings=(("VICTORY_FULLSCREEN", "1"),)),
+    )),
+    Choice("dlss", "DLSS", (
+        Option("quality", "Quality", args=("--dlss", "quality")),
+        Option("balanced", "Balanced", args=("--dlss", "balanced")),
+        Option("performance", "Performance", args=("--dlss", "performance")),
+        Option("ultraperformance", "Ultra performance", args=("--dlss", "ultraperformance")),
+        Option("dlaa", "DLAA (native, slowest)", args=("--dlss", "dlaa")),
+        Option("off", "Off (the game's upscaling)", args=("--dlss", "off")),
+    ), tip="Needs NVIDIA's DLSS files, which the launcher offers to download when it builds. DLAA is Quality on "
+           "Series S."),
+    Choice("framegen", "Frame generation", (
+        Option("off", "Off"),
+        Option("ready", "Ready, switched on with F1", args=("--framegen-ready",)),
+        *(Option(str(times), f"{times}x", args=("--framegen", str(times))) for times in range(2, 7)),
+    ), tip="DLSS frame generation needs an RTX 40 or later; 3x to 6x need an RTX 50. Ready but off still runs "
+           "slower than off."),
+    NVIDIA_RT_CHOICES[7],
+    Choice("rt", "Ray tracing", (
+        Option("off", "Off"),
+        Option("on", "On (slower)", settings=(("VICTORY_BVH_BUILDER", "1"),)),
+    ), tip="The game's own ray tracing: light, shadows and reflections, as the F1 menu's RAY TRACING. Slower, and it "
+           "needs more of the card's memory. Off, a light estimate stands in."),
+)
+# What the F1 menu saves for those settings.
+NVIDIA_MENU_KEYS = (
+    "VICTORY_MENU_CONSOLE", "VICTORY_MENU_RES", "VICTORY_MENU_S_RES", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN",
+    "VICTORY_MENU_FPS", "VICTORY_FULLSCREEN", "VICTORY_BVH_BUILDER",
+)
+NVIDIA_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(replace(recipe.steps[0], label="Build VIctory-NVIDIA"),),
+        command=("{artifact}", "play", "{game}", "{options}"),
+        settings_arg="--set",
+        streamline=True,
+        launch_paths=(("VICTORY_CACHE_DIR", "cache"), ("VICTORY_DATA_DIR", "data")),
+        # As for VIctory-NVIDIA-RT: a Windows 11 build so `play` does not offer Windows 10's Direct3D runtime, and
+        # Streamline's per-frame Reflex Sync errors, which Proton's NVAPI cannot answer, kept out of the log.
+        run_env=(("VICTORY_WINDOWS_BUILD", "22631"), ("VICTORY_LOG", "info,streamline=off")) if host == "linux" else (),
+        **FORK_WARMUP,
+        console_modes=(),
+        choices=NVIDIA_CHOICES,
+        menu_file="victory/victory-settings.txt",
+        menu_keys=NVIDIA_MENU_KEYS,
+        options_hint="e.g. VICTORY_X=1 · other play arguments",
+        launch_note=(
+            "Game settings here win over the same ones in the F1 menu, which still sets everything else. "
+            + "DLSS and frame generation use NVIDIA's files, which the launcher offers to download when it builds. "
+            + "With frame generation on or ready, the first start of a new build makes every shader before the game "
+              "starts. "
+            + ("F1 changes that restart the game close it under Proton instead, so start it again."
+               if host == "linux" else "")
+        ),
+    )
+    for host, recipe in VICTORY_RECIPES.items()
+}
+
+
 PROJECTS = (
     Project(
         key="xcl",
@@ -617,6 +690,16 @@ PROJECTS = (
         recipes=SCARLETT_RECIPES,
         game_input="file",
         accent="#9fe0a8",
+    ),
+    Project(
+        key="nvidia",
+        name="VIctory-NVIDIA",
+        description="Victory fork for NVIDIA RTX cards with DLSS, frame generation and the title's ray tracing.",
+        repository=NVIDIA_REPOSITORY,
+        setup_url=f"{NVIDIA_REPOSITORY}#quick-start-how-to-run-it",
+        recipes=NVIDIA_RECIPES,
+        game_input="file",
+        accent="#7fd36b",
     ),
     Project(
         key="nvidia_rt",
