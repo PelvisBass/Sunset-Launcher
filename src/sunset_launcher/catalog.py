@@ -104,6 +104,10 @@ class Project:
     upstream_unavailable: str = ""
     # Earlier upstream addresses. A checkout still pointing at one is moved to `repository`.
     previous_repositories: tuple[str, ...] = ()
+    # A layer handed out as a zip rather than a repository: the folder its source has in the extracted zip. Install
+    # asks for the extracted folder and imports every project of the same bundle_name from it into a local checkout.
+    bundle: str = ""
+    bundle_name: str = ""
 
 
 # XCL passes everything after the game path to the game. It reads its own settings from the environment.
@@ -966,6 +970,209 @@ MIRANDA_RECIPES = {
 }
 
 
+# Whiplash has no public repository: it comes as a zip from the team's post, holding Whiplash-Launcher, Whiplash-AMD
+# and Whiplash-NVIDIA. Install asks for the extracted folder and imports the two layers into local Git checkouts.
+# A VIctory-NVIDIA based layer: its `whiplash-nvidia.exe play` takes VIctory-NVIDIA's options, without other
+# resolutions than 4K (Series X's stock output, rendered at 1440p), ultra performance DLSS or FSR 4. The team's
+# release notes build the diag profile with diagnostics, and play with ray tracing on (VICTORY_BVH_BUILDER).
+# Every row of its F1 menu is offered; the first option of each is the menu's own default.
+def _toggle(key: str, label: str, var: str, on: str = "1", *, default_on: bool, tip: str = "",
+            on_label: str = "On", off_label: str = "Off") -> Choice:
+    # The default option sets nothing: `play` and the menu already start with it. Off clears a switch play sets.
+    on_option = Option("on", on_label, settings=() if default_on else ((var, on),))
+    off_option = Option("off", off_label, settings=((var, ""),) if default_on else ())
+    return Choice(key, label, (on_option, off_option) if default_on else (off_option, on_option), tip=tip)
+
+
+WHIPLASH_CHOICES = (
+    CONSOLE_CHOICE,
+    Choice("window", "Window", (
+        Option("window", "Windowed"),
+        Option("full", "Fullscreen (no border)", settings=(("VICTORY_FULLSCREEN", "1"),)),
+    )),
+    Choice("dlss", "DLSS", (
+        Option("quality", "Quality", args=("--dlss", "quality")),
+        Option("balanced", "Balanced", args=("--dlss", "balanced")),
+        Option("performance", "Performance", args=("--dlss", "performance")),
+        Option("dlaa", "DLAA (native, slowest)", args=("--dlss", "dlaa")),
+        Option("off", "Off (the game's upscaling)", args=("--dlss", "off")),
+    ), tip="Needs NVIDIA's DLSS files, which the launcher offers to download when it builds. On Series S the mode "
+           "sets the render size: DLAA 1080p, Quality 720p, Balanced 626p, Performance 540p."),
+    Choice("dlss_preset", "DLSS model preset", (
+        Option("auto", "Chosen by DLSS"),
+        *(Option(p, p.upper(), settings=(("VICTORY_DLSS_PRESET", p),)) for p in ("k", "j", "m", "l")),
+    )),
+    Choice("framegen", "Frame generation", (
+        Option("off", "Off"),
+        Option("ready", "Ready, switched on with F1", args=("--framegen-ready",)),
+        *(Option(str(times), f"{times}x", args=("--framegen", str(times))) for times in range(2, 7)),
+    ), tip="DLSS frame generation needs an RTX 40 or later; 3x to 6x need an RTX 50. Ready but off still runs "
+           "slower than off."),
+    Choice("fg_type", "Frame generation type", (
+        Option("auto", "Auto", args=("--fg-type", "auto")),
+        Option("dlss", "DLSS", args=("--fg-type", "dlss")),
+        Option("fsr", "AMD FSR 3", args=("--fg-type", "fsr")),
+    ), tip="Auto: DLSS frame generation on an RTX 40 or later, else FSR 3 (2x at most, needs AMD's FidelityFX files "
+           "in VICTORY_FIDELITYFX_DIR; the launcher does not fetch them)."),
+    Choice("fps", "Frame cap", tuple(
+        Option(cap, label, args=("--fps", cap))
+        for cap, label in (("1000", "None"), ("120", "120"), ("60", "60"), ("30", "30 (the game's own)"))
+    )),
+    Choice("rt", "Ray tracing: full BVH", (
+        Option("on", "On", settings=(("VICTORY_BVH_BUILDER", "1"),)), Option("off", "Off"),
+    ), tip="The team's default: the game's full ray tracing structure (experimental, a few frames a second for "
+           "now). Off, a light estimate stands in."),
+    Choice("bounce", "Real bounce light", (
+        Option("off", "Off"),
+        Option("on", "On (best picture, slower)", settings=(
+            ("VICTORY_RT_RESOLVE", "1"), ("VICTORY_AMBIENT", ""), ("VICTORY_AMBIENT_AIR", ""),
+            ("VICTORY_AMBIENT_SPECULAR", ""),
+        )),
+    ), tip="The game's own bounced light, with the light, fog and reflection estimates below cleared. About a "
+           "quarter of the frame rate today."),
+    Choice("ambient", "Ambient light fallback", (
+        Option("0.8", "On (0.8)"),
+        Option("1", "Brighter (1.0)", settings=(("VICTORY_AMBIENT", "1"),)),
+        Option("0.5", "Dimmer (0.5)", settings=(("VICTORY_AMBIENT", "0.5"),)),
+        Option("off", "Off", settings=(("VICTORY_AMBIENT", ""),)),
+    ), tip="Runs whenever the full BVH does not. Real bounce light clears it."),
+    _toggle("specular", "Reflection fallback", "VICTORY_AMBIENT_SPECULAR", default_on=True),
+    Choice("fog", "Fog brightness clamp", (
+        Option("1.5", "1.5"),
+        Option("1", "1", settings=(("VICTORY_AMBIENT_AIR", "1"),)),
+        Option("2", "2", settings=(("VICTORY_AMBIENT_AIR", "2"),)),
+        Option("none", "None", settings=(("VICTORY_AMBIENT_AIR", ""),)),
+    )),
+    Choice("water", "Water lighting", (
+        Option("on", "On"), Option("off", "Off", settings=(("VICTORY_WATER_LIGHT", "0"),)),
+    ), tip="The water's own tiled lighting passes. Off leaves them out."),
+    Choice("haze", "Heat haze and decal defrag", (
+        Option("skip", "Skip (faster)"),
+        Option("run", "Run (slower)", settings=(("VICTORY_LEAVE_OUT", ""),)),
+    )),
+    Choice("fps_line", "FPS counter", (
+        Option("on", "On", settings=(("VICTORY_FPS_LINE", "1"),)),
+        Option("off", "Off", settings=(("VICTORY_FPS_LINE", "0"),)),
+    )),
+    Choice("panel", "Performance overlay (F3)", (
+        Option("off", "Off", settings=(("VICTORY_PANEL", "0"),)),
+        Option("on", "On", settings=(("VICTORY_PANEL", "1"),)),
+    )),
+    _toggle("mouse", "Lock cursor to window", "VICTORY_MOUSE_CAPTURE", default_on=False),
+    _toggle("ime", "Force English keyboard layout", "VICTORY_IME_ENGLISH", default_on=False),
+    _toggle("early_depth", "Early depth test (early-Z)", "VICTORY_EARLY_DEPTH", default_on=True),
+    Choice("wc_no_back", "Skip large GPU readbacks", (
+        Option("off", "Off"), Option("on", "On", settings=(("VICTORY_WC_NO_BACK", "1"),)),
+    ), tip="Off in play's own settings, on in the F1 menu's list."),
+    _toggle("soft_views", "Soft views (no hitch at cuts)", "VICTORY_SOFT_VIEWS", "copies", default_on=True),
+    _toggle("texture_no_wait", "Async texture uploads", "VICTORY_TEXTURE_NO_WAIT", default_on=True),
+    *(Choice(key, label, (
+        Option("2", "2"), Option("1", "1", settings=((var, "1"),)), Option("0", "Off", settings=((var, "0"),)),
+    ), tip=tip) for key, label, var, tip in (
+        ("relay", "Command relay", "VICTORY_RELAY", "2 is fastest. Off turns frame generation off."),
+        ("card_steps", "GPU-side copies", "VICTORY_CARD_STEPS", "2 is fastest."),
+        ("indirect_batch", "Draw call batching", "VICTORY_INDIRECT_BATCH", "2 is fastest."),
+    )),
+    Choice("card_min", "Compare on the card from", (
+        Option("64", "64 KB"), Option("1024", "1024 KB", settings=(("VICTORY_CARD_BUFFERS_MIN_KB", "1024"),)),
+    )),
+    _toggle("thin", "Thin command lists", "VICTORY_THIN", default_on=True,
+            tip="If characters' heads are missing, turn it off with async submission on: both off turns frame "
+                "generation off."),
+    Choice("join_parts", "Join submission parts", (
+        Option("8", "8"), Option("1", "1 (Off)", settings=(("VICTORY_JOIN_PARTS", ""),)),
+    )),
+    _toggle("async_submit", "Async submission", "VICTORY_ASYNC_SUBMIT", default_on=False),
+)
+# What the F1 menu saves for those settings, cleared before each start so the launcher's choice wins.
+WHIPLASH_MENU_KEYS = (
+    *NVIDIA_MENU_KEYS, "VICTORY_DLSS_PRESET", "VICTORY_RT_RESOLVE", "VICTORY_AMBIENT", "VICTORY_AMBIENT_SPECULAR",
+    "VICTORY_AMBIENT_AIR", "VICTORY_WATER_LIGHT", "VICTORY_LEAVE_OUT", "VICTORY_FPS_LINE", "VICTORY_PANEL",
+    "VICTORY_MOUSE_CAPTURE", "VICTORY_IME_ENGLISH", "VICTORY_EARLY_DEPTH", "VICTORY_WC_NO_BACK", "VICTORY_SOFT_VIEWS",
+    "VICTORY_TEXTURE_NO_WAIT", "VICTORY_RELAY", "VICTORY_CARD_STEPS", "VICTORY_INDIRECT_BATCH",
+    "VICTORY_CARD_BUFFERS_MIN_KB", "VICTORY_THIN", "VICTORY_JOIN_PARTS", "VICTORY_ASYNC_SUBMIT",
+)
+def _diag_step(step: Step, label: str, binary: str) -> Step:
+    """A release build step as the team's diag build with diagnostics, as their notes compile it."""
+    at = step.command.index("--release")
+    command = (*step.command[:at], "--profile", "diag", *step.command[at + 1:], "--features", "diagnostics", "--bin", binary)
+    return Step(command, label, step.working_directory)
+
+
+WHIPLASH_NVIDIA_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(_diag_step(recipe.steps[0], "Build Whiplash NVIDIA (diag, as the team's notes say)", "whiplash-nvidia"),),
+        artifact=recipe.artifact.replace("/release/victory.exe", "/diag/whiplash-nvidia.exe"),
+        choices=WHIPLASH_CHOICES,
+        menu_keys=WHIPLASH_MENU_KEYS,
+    )
+    for host, recipe in NVIDIA_RECIPES.items()
+}
+
+# Whiplash AMD runs as `victory run <exe> --console <profile> --execute` with the switches the team's scripts/play.ps1
+# and the Whiplash launcher set: its team default (Series X, ray tracing on), or play.ps1 -Safe without the newer ways.
+WHIPLASH_AMD_LAUNCH_ENV = (
+    ("VICTORY_TEXTURE_NO_WAIT", "1"), ("VICTORY_RELAY", "2"), ("VICTORY_WIDE_BACK", "1"),
+    ("VICTORY_CARD_REHASH_RUNS", "1"), ("VICTORY_JOIN_COPIES", "1"), ("VICTORY_INDIRECT_WINDOW", "1"),
+    ("VICTORY_RELAY_COPY", "1"), ("VICTORY_CARD_STEPS", "2"), ("VICTORY_INDIRECT_BATCH", "2"),
+    ("VICTORY_MAP_THREADS", "1"), ("VICTORY_TITLE_PRIORITIES", "0"), ("VICTORY_CARD_AWAKE", "1"),
+    ("VICTORY_SHOW_AFTER", "1"), ("VICTORY_AMBIENT", "0.8"),
+    # Pipelines the title makes are written down, so the warm-up's `victory warm --used` has them to make.
+    ("VICTORY_PIPELINE_BOOK", "1"),
+)
+WHIPLASH_AMD_CHOICES = (
+    Choice("switches", "Switch set", (
+        Option("team", "Team default", settings=(
+            ("VICTORY_THIN", "1"), ("VICTORY_JOIN_PARTS", "8"), ("VICTORY_UPLOAD_AHEAD", "1"),
+        )),
+        Option("safe", "Team safe mode", settings=(("VICTORY_UNDER_WIDE", "0"), ("VICTORY_LAND_ECHO", "0"))),
+    ), tip="Safe mode is play.ps1 -Safe: without the newer, faster ways."),
+    Choice("rt", "Ray tracing", (
+        Option("on", "On", settings=(("VICTORY_BVH_BUILDER", "1"),)), Option("off", "Off (faster)"),
+    ), tip="The team's default: the game's own ray tracing, through software intersection on the card for now."),
+    Choice("resolution", "Resolution", tuple(
+        Option(key, label, settings=tuple(
+            (name, value) for name, value in (("VICTORY_OUTPUT", output), ("VICTORY_RENDER_SCALE", scale)) if value
+        ))
+        for key, label, output, scale in (
+            ("default", "1440p → 4K (Series X default)", "", ""),
+            ("960p-1440p", "960p → 1440p", "2560x1440", ""),
+            ("720p-1080p", "720p → 1080p", "1920x1080", ""),
+            ("480p-720p", "480p → 720p", "1280x720", ""),
+            ("1080p-native", "1080p native", "1920x1080", "1.0"),
+            ("1440p-native", "1440p native", "2560x1440", "1.0"),
+            ("4k-native", "4K native", "3840x2160", "1.0"),
+        )
+    ), tip="The output size and render scale. The arrows are the game's 2/3 render scale to that output."),
+    Choice("fsr_4k", "FSR at 4K", (
+        Option("off", "Off"),
+        *(Option(mode, mode.capitalize(), settings=(("VICTORY_FSR_4K", mode),))
+          for mode in ("quality", "balanced", "performance")),
+    ), tip="play.ps1 -Fsr4K: the title's own PC FidelityFX upscaling to 4K on Series X, from its retail build."),
+    Choice("log", "Log", (
+        Option("warn", "Warnings", settings=(("VICTORY_LOG", "warn"),)),
+        Option("info", "Info", settings=(("VICTORY_LOG", "info"),)),
+        Option("debug", "Debug (with D3D12 DRED)", settings=(("VICTORY_LOG", "debug"), ("VICTORY_D3D12_DRED", "light"))),
+    ), tip="The Whiplash launcher's log level. Debug is its Advanced logging."),
+)
+WHIPLASH_AMD_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(_diag_step(recipe.steps[0], "Build Whiplash AMD (diag, as the team's notes say)", "victory"),),
+        artifact=recipe.artifact.replace("/release/", "/diag/"),
+        launch_paths=VICTORY_LAUNCH_PATHS,
+        launch_env=WHIPLASH_AMD_LAUNCH_ENV,
+        **FORK_WARMUP,
+        choices=WHIPLASH_AMD_CHOICES,
+        options_hint="e.g. VICTORY_TEXTURE_MAX=0 · put -- before arguments for the game",
+        launch_note="For AMD Radeon RDNA 2 or newer. The team measures on 64 GB of RAM for now."
+        + (" Linux support is not in Whiplash's release yet; Proton launch is experimental." if host == "linux" else ""),
+    )
+    for host, recipe in VICTORY_RECIPES.items()
+}
+
+
 PROJECTS = (
     Project(
         key="xcl",
@@ -1097,5 +1304,29 @@ PROJECTS = (
         recipes=NVIDIA_RT_RECIPES,
         game_input="file",
         accent="#b7e36a",
+    ),
+    Project(
+        key="whiplash_nvidia",
+        name="Whiplash NVIDIA",
+        description="Whiplash's layer for NVIDIA GeForce cards, built from the official Whiplash zip.",
+        repository="",
+        setup_url="",
+        recipes=WHIPLASH_NVIDIA_RECIPES,
+        game_input="file",
+        accent="#ff6b6b",
+        bundle="Whiplash-NVIDIA",
+        bundle_name="Whiplash",
+    ),
+    Project(
+        key="whiplash_amd",
+        name="Whiplash AMD",
+        description="Whiplash's layer for AMD Radeon cards, built from the official Whiplash zip.",
+        repository="",
+        setup_url="",
+        recipes=WHIPLASH_AMD_RECIPES,
+        game_input="file",
+        accent="#ff9f6b",
+        bundle="Whiplash-AMD",
+        bundle_name="Whiplash",
     ),
 )

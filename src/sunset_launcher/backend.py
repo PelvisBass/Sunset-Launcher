@@ -378,6 +378,29 @@ def recipe_for(project: Project) -> Recipe | None:
     return project.recipes.get(platform)
 
 
+# Top-level folders of an extracted zip that are never imported: Git's own, and build outputs of an earlier compile.
+MIRROR_SKIPPED = frozenset({".git", "target"})
+
+
+def _copy_tree(source: Path, destination: Path, runner: Runner) -> set[str]:
+    """Copy source's files over destination's; returns their paths, relative and with / between parts. Links are skipped."""
+    copied: set[str] = set()
+    for root, folders, files in os.walk(source):
+        runner.check_cancelled()
+        here = Path(root)
+        relative = here.relative_to(source)
+        folders[:] = [
+            name for name in folders
+            if not (here / name).is_symlink() and not (relative == Path(".") and name in MIRROR_SKIPPED)
+        ]
+        (destination / relative).mkdir(exist_ok=True)
+        for name in files:
+            if not (here / name).is_symlink():
+                shutil.copy2(here / name, destination / relative / name)
+                copied.add((relative / name).as_posix())
+    return copied
+
+
 class Library:
     def __init__(self, data: Path):
         self.data = data
@@ -484,6 +507,8 @@ class Library:
         built = self.revision(project)
         if built is None:
             raise OperationError("Build this project before checking for updates.")
+        if project.bundle:
+            raise OperationError(f"{project.name} has no upstream to check. Import a newer {project.bundle_name} zip instead.")
         source = self.source(project)
         if not (source / ".git").exists():
             raise OperationError("The project's Git checkout could not be found.")
@@ -619,9 +644,61 @@ class Library:
         if missing:
             raise SetupRequired(f"Missing build prerequisites: {', '.join(missing)}. Open Build setup for instructions.")
 
+    @staticmethod
+    def bundle_root(project: Project, folder: Path) -> Path | None:
+        """The extracted zip's folder, chosen itself or as one of the layer folders in it."""
+        for root in (folder, folder.parent):
+            if (root / project.bundle / "Cargo.toml").is_file():
+                return root
+        return None
+
+    def import_bundle(self, project: Project, folder: Path, runner: Runner) -> bool:
+        """Mirror the layer's folder from an extracted zip into its checkout and commit it. False: nothing changed."""
+        root = self.bundle_root(project, folder)
+        if root is None:
+            raise OperationError(
+                f"{folder} has no {project.bundle} folder with a Cargo.toml in it. Choose the folder the "
+                f"{project.bundle_name} zip was extracted to."
+            )
+        env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
+        if not shutil.which("git", path=host_environment(env).get("PATH")):
+            raise SetupRequired(f"Install Git to import {project.name}.")
+        source = self.source(project)
+        if source.exists() and not (source / ".git").exists():
+            raise OperationError(f"The source folder is not a Git checkout: {source}")
+
+        def git(*args: str, capture: bool = False) -> str:
+            return runner.run(("git", *args), source, env=env, capture=capture)
+
+        runner.output(f"Importing {project.bundle} from {root}…\n")
+        source.mkdir(parents=True, exist_ok=True)
+        if not (source / ".git").exists():
+            git("init", "--quiet")
+        copied = _copy_tree(root / project.bundle, source, runner)
+        # Files an earlier zip had and this one does not. Untracked files, such as build outputs, stay.
+        for name in git("ls-files", "-z", capture=True).split("\0"):
+            if name and name not in copied:
+                (source / name).unlink(missing_ok=True)
+        git("add", "--all")
+        if not git("status", "--porcelain", capture=True).strip():
+            runner.output("The checkout already holds these files.\n")
+            return False
+        git(
+            "-c", "user.name=Sunset Launcher", "-c", "user.email=sunset-launcher@localhost", "-c", "commit.gpgsign=false",
+            "commit", "--quiet", "--no-verify", "-m", f"Import {project.bundle} from the {project.bundle_name} zip",
+        )
+        return True
+
     def build(self, project: Project, update: bool, runner: Runner) -> str:
         recipe = self._require_recipe(project)
         source = self.source(project)
+        if project.bundle:
+            # Nothing to fetch: a newer zip is imported first, then built like a first build.
+            update = False
+            if not (source / ".git").exists():
+                raise SetupRequired(
+                    f"Choose Install and select the folder the {project.bundle_name} zip was extracted to."
+                )
         if project.upstream_unavailable and (update or not (source / ".git").exists()):
             raise OperationError(project.upstream_unavailable)
         env = self._build_environment()

@@ -520,6 +520,10 @@ class ProjectList(QWidget):
             self.reordered.emit()
 
 
+def _no_repository(project: Project) -> str:
+    return "" if project.repository else f"{project.bundle_name or project.name} has no public repository: it comes as a zip."
+
+
 class Job(QObject):
     line = Signal(str)
     state = Signal(str, str)
@@ -535,7 +539,7 @@ class Job(QObject):
         game: str, proton: ProtonInstall | None, prepared_prefix: Path | None, launch_options: str = "",
         *, console_mode: str | None = None, warm_jobs: int | None = None, warm_first: bool = False,
         install_tools: bool = False, dlss: bool = False, choices: dict[str, str] | None = None,
-        warm_pipelines: bool = False,
+        warm_pipelines: bool = False, bundle_folder: Path | None = None,
     ):
         super().__init__()
         self.library = library
@@ -552,6 +556,8 @@ class Job(QObject):
         self.dlss = dlss
         self.choices = choices
         self.warm_pipelines = warm_pipelines
+        # The extracted zip a bundle project's files are imported from before it builds.
+        self.bundle_folder = bundle_folder
         self.runner = Runner(self.line.emit)
 
     def _warm(self, project: Project, output) -> None:
@@ -643,6 +649,8 @@ class Job(QObject):
                         elif self.action == "shader_clear":
                             self.shader_usage.emit(project.key, self.library.clear_shader_cache(project, self.runner))
                         else:
+                            if self.bundle_folder is not None and project.bundle:
+                                self.library.import_bundle(project, self.bundle_folder, self.runner)
                             revision = self.library.build(project, self.action == "update", self.runner)
                             output(f"Built revision {revision}.\n")
                             self.library.fetch_layer_files(project, self.runner, dlss=self.dlss)
@@ -968,7 +976,7 @@ class MainWindow(QMainWindow):
         builds.setSpacing(8)
         self.update = button("Update && build")
         self.update.setToolTip("Fetch upstream changes, fast-forward the checkout, then compile.")
-        self.update.clicked.connect(lambda: self._start((self.selected,), "update"))
+        self.update.clicked.connect(self._update_selected)
         self.build = button("Rebuild")
         self.build.setToolTip("Compile the local checkout again.")
         self.build.clicked.connect(lambda: self._start((self.selected,), "build"))
@@ -1313,8 +1321,8 @@ class MainWindow(QMainWindow):
         note = "\n\n".join(filter(None, (project.upstream_unavailable, recipe.launch_note if recipe else "")))
         self.note.setText(note)
         self.note.setVisible(bool(note))
-        self.repository.setEnabled(not project.upstream_unavailable)
-        self.repository.setToolTip(project.upstream_unavailable)
+        self.repository.setEnabled(bool(project.repository) and not project.upstream_unavailable)
+        self.repository.setToolTip(project.upstream_unavailable or _no_repository(project))
         self.preset.setVisible(recipe is not None and bool(recipe.launch_env or recipe.choices))
         self._restore_proton()
         modes = recipe.console_modes if recipe is not None else ()
@@ -1466,8 +1474,12 @@ class MainWindow(QMainWindow):
                 status = "Downloaded, not built" if has_checkout else ""
             card.status.setText(status)
             card.install.setText("Retry" if state in {"Failed", "Needs setup", "Stopped"} or has_checkout else "Install")
-            card.install.setToolTip(project.upstream_unavailable or "Clone the upstream source and build it.")
-            card.repository.setEnabled(not project.upstream_unavailable)
+            card.install.setToolTip(project.upstream_unavailable or (
+                f"Choose the folder the {project.bundle_name} zip was extracted to, then build its layers."
+                if project.bundle else "Clone the upstream source and build it."
+            ))
+            card.repository.setEnabled(bool(project.repository) and not project.upstream_unavailable)
+            card.repository.setToolTip(_no_repository(project))
         self.all_installed.setVisible(all(card.isHidden() for card in self.install_cards.values()))
 
     def _refresh_warmup_layers(self, installed: tuple[Project, ...]):
@@ -1500,7 +1512,43 @@ class MainWindow(QMainWindow):
             self.warm_layer.setCurrentIndex(index)
         self._update_warm_card()
 
+    def _update_selected(self):
+        if self.selected.bundle:
+            self._install(self.selected)
+        else:
+            self._start((self.selected,), "update")
+
+    def _choose_bundle(self, project: Project) -> Path | None:
+        """Ask for the folder a bundle's zip was extracted to; None when cancelled or not that folder."""
+        picked = QFileDialog.getExistingDirectory(
+            self, f"Choose the folder the {project.bundle_name} zip was extracted to", str(Path.home()),
+        )
+        if not picked:
+            return None
+        root = self.library.bundle_root(project, Path(picked))
+        if root is None:
+            QMessageBox.warning(
+                self, f"Not the {project.bundle_name} folder",
+                f"{picked} has no {project.bundle} folder with a Cargo.toml in it.\n\nChoose the folder you extracted "
+                f"the official {project.bundle_name} zip to, the one that holds "
+                + ", ".join(sorted({p.bundle for p in PROJECTS if p.bundle_name == project.bundle_name}))
+                + ".",
+            )
+        return root
+
     def _install(self, project: Project):
+        bundle_folder = None
+        projects = (project,)
+        if project.bundle:
+            bundle_folder = self._choose_bundle(project)
+            if bundle_folder is None:
+                return
+            # Every layer of the zip that runs here and that it holds, the one asked for first.
+            projects = (project, *(
+                other for other in self.project_list.projects()
+                if other is not project and other.bundle_name == project.bundle_name and recipe_for(other) is not None
+                and self.library.bundle_root(other, bundle_folder) is not None
+            ))
         install_tools = False
         if self.build_tools_card is not None:
             self._refresh_build_tools()
@@ -1508,8 +1556,8 @@ class MainWindow(QMainWindow):
                 if not self._confirm_build_tools(f"{project.name} needs build tools that are not installed yet."):
                     return
                 install_tools = True
-        self._installing.add(project.key)
-        self._start((project,), "build", install_tools=install_tools)
+        self._installing.update(item.key for item in projects)
+        self._start(projects, "build", install_tools=install_tools, bundle_folder=bundle_folder)
 
     def _refresh_build_tools(self):
         if self.build_tools_card is None:
@@ -1732,7 +1780,11 @@ class MainWindow(QMainWindow):
             else upstream_unavailable or "Clone on first build, then compile the local checkout."
         )
         self.update.setEnabled(can_start_job and recipe is not None and not upstream_unavailable and has_checkout)
-        self.update.setToolTip(upstream_unavailable or "Fetch upstream changes, fast-forward the checkout, then compile.")
+        self.update.setText("Import newer zip && build" if self.selected.bundle else "Update && build")
+        self.update.setToolTip(upstream_unavailable or (
+            f"Choose the folder a newer {self.selected.bundle_name} zip was extracted to, import it, then compile."
+            if self.selected.bundle else "Fetch upstream changes, fast-forward the checkout, then compile."
+        ))
         self.delete.setEnabled(can_start_job and recipe is not None and self.library.has_build_record(self.selected))
         cache_supported = recipe is not None and recipe.shader_cache is not None
         cache_size = self.shader_sizes.get(self.selected.key)
@@ -1816,7 +1868,10 @@ class MainWindow(QMainWindow):
         self.settings.sync()
 
     def _updatable_projects(self) -> tuple[Project, ...]:
-        return tuple(project for project in self._installed_projects() if not project.upstream_unavailable)
+        # A bundle has no upstream to fetch or check: a newer zip is chosen with its own Update.
+        return tuple(
+            project for project in self._installed_projects() if not project.upstream_unavailable and not project.bundle
+        )
 
     def _built_projects(self) -> tuple[Project, ...]:
         return tuple(project for project in self._updatable_projects() if self.library.revision(project))
@@ -1994,7 +2049,7 @@ class MainWindow(QMainWindow):
         box.setInformativeText("\n\n".join(instructions))
         guide = None
         title_guide = None
-        if not project.upstream_unavailable:
+        if not project.upstream_unavailable and project.setup_url:
             guide = box.addButton("Open upstream guide", QMessageBox.ButtonRole.ActionRole)
             if recipe is not None and recipe.launch_url:
                 title_guide = box.addButton("Open launch guide", QMessageBox.ButtonRole.ActionRole)
@@ -2060,6 +2115,7 @@ class MainWindow(QMainWindow):
 
     def _start(
         self, projects: tuple[Project, ...], action: str, *, startup: bool = False, install_tools: bool = False,
+        bundle_folder: Path | None = None,
     ):
         if not projects and action != "tools":
             return
@@ -2095,6 +2151,7 @@ class MainWindow(QMainWindow):
             choices=self._layer_choices(projects[0]) if uses_layer else None,
             # Only a warm-up started here makes pipelines: a launch should not wait for all of them first.
             warm_pipelines=action == "warm" and self.warm_pipelines.isChecked(),
+            bundle_folder=bundle_folder,
         )
         if self.thread is not None:
             self._job_after_startup_check = job

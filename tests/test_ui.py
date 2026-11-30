@@ -62,7 +62,7 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertNotIn("tuxbox", window.rows)
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["xcl", "victory", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "miranda", "nvidia_rt"])
+                                 ["xcl", "victory", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
                 for key, row in window.rows.items():
                     row.click()
                     self.assertTrue(window.runtime_box.isHidden(), key)
@@ -311,6 +311,33 @@ class DesktopTests(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_whiplash_install_asks_for_the_extracted_zip_and_builds_both_layers(self):
+        with TemporaryDirectory() as directory:
+            extracted = Path(directory) / "Whiplash"
+            for name in ("Whiplash-AMD", "Whiplash-NVIDIA", "Whiplash-Launcher"):
+                (extracted / name).mkdir(parents=True)
+            for name in ("Whiplash-AMD", "Whiplash-NVIDIA"):
+                (extracted / name / "Cargo.toml").touch()
+            window = MainWindow(Path(directory) / "data", scan_runtime=False, check_updates_on_startup=False)
+            try:
+                amd, nvidia = (window._project(key) for key in ("whiplash_amd", "whiplash_nvidia"))
+                card = window.install_cards["whiplash_amd"]
+                window.build_tools_card = None  # Windows' build tools check is covered on its own.
+                self.assertFalse(card.repository.isEnabled())
+                with patch.object(window, "_start") as start, patch(
+                    "sunset_launcher.ui.QFileDialog.getExistingDirectory", return_value=str(extracted / "Whiplash-AMD"),
+                ):
+                    window._install(amd)
+                start.assert_called_once_with((amd, nvidia), "build", install_tools=False, bundle_folder=extracted)
+                with patch.object(window, "_start") as start, patch(
+                    "sunset_launcher.ui.QFileDialog.getExistingDirectory", return_value=directory,
+                ), patch.object(QMessageBox, "warning") as warning:
+                    window._install(nvidia)
+                start.assert_not_called()
+                warning.assert_called_once()
+            finally:
+                window.close()
+
     @patch.object(sys, "platform", "linux")  # The full catalog, including Linux-only TuxBox
     @patch.object(Library, "revision", lambda self, project: "a" * 40)  # Every layer installed
     def test_project_order_persists_and_drives_update_all(self):
@@ -322,7 +349,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["victory", "xcl", "tuxbox", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt"])
+                                 ["victory", "xcl", "tuxbox", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
                 window.project_list.move_row(window.rows["cool_fox"], 0)
                 window.project_list.move_row(window.rows["victory"], len(window.rows))
                 self.assertEqual(window.selected.key, "xcl")
@@ -332,10 +359,11 @@ class DesktopTests(unittest.TestCase):
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["cool_fox", "xcl", "tuxbox", "hyphennn", "dexnom", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt", "victory"])
+                                 ["cool_fox", "xcl", "tuxbox", "hyphennn", "dexnom", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd", "victory"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
-                    start.assert_called_once_with(projects, "update")
+                    # The Whiplash layers come from a zip: a newer one is imported with their own Update.
+                    start.assert_called_once_with(tuple(project for project in projects if not project.bundle), "update")
             finally:
                 window.close()
 

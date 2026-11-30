@@ -44,7 +44,7 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton", "proton"],
+                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton", "proton", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -52,7 +52,7 @@ class RecipeTests(unittest.TestCase):
                 {"xcl": "native", "victory": "native", "tuxbox": None, "hyphennn": "native",
                  "dexnom": "native", "cool_fox": "native", "scarlett_3070": "native", "foxhound": "native", "nvidia": "native",
                  "tuff": "native", "xmem": None,
-                 "miranda": "native", "nvidia_rt": "native"},
+                 "miranda": "native", "nvidia_rt": "native", "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
             self.assertTrue(all(recipe_for(project) is None for project in PROJECTS))
@@ -115,7 +115,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(kinds, {
             "xcl": {"total"}, "victory": {"file"}, "tuxbox": {"none"}, "cool_fox": {"count"},
             "scarlett_3070": {"count"}, "foxhound": {"count"}, "nvidia": {"count"}, "tuff": {"count"},
-            "xmem": {"count"}, "miranda": {"count"}, "nvidia_rt": {"count"},
+            "xmem": {"count"}, "miranda": {"count"}, "nvidia_rt": {"count"}, "whiplash_nvidia": {"count"}, "whiplash_amd": {"count"},
         })
         values = {"artifact": "layer.exe", "game": "Game.exe", "game_dir": "Games", "venv_python": "python"}
         self.assertEqual(expand_command(recipe_for_host("xcl", "linux").warmup, values),
@@ -162,6 +162,8 @@ class RecipeTests(unittest.TestCase):
             "miranda": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "xmem": ["env", "GAME=Games", "bash", "run.sh", "play", "CONSOLE=series-s", "--flag", "value"],
             "nvidia_rt": ["layer.exe", "play", "Game.exe", "--flag", "value"],
+            "whiplash_nvidia": ["layer.exe", "play", "Game.exe", "--flag", "value"],
+            "whiplash_amd": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
             "tuxbox": ["python", "tuxbox.py", "run", "--flag", "value", "Game.exe"],
         }
         for project in PROJECTS:
@@ -322,6 +324,45 @@ class LibraryTests(unittest.TestCase):
 
     def build(self, *, update=False):
         return self.library.build(self.project, update, Runner(self.output.append))
+
+    def test_a_bundle_is_imported_from_its_extracted_zip_and_built(self):
+        extracted = self.root / "Pack zip"
+        layer = extracted / "Pack-Layer"
+        (layer / "target").mkdir(parents=True)
+        (layer / "target" / "stale.exe").write_text("not imported", encoding="utf-8")
+        for name in ("build.py", "game_runner.py", ".gitignore"):
+            shutil.copy(self.origin / name, layer / name)
+        (layer / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (layer / "old.txt").write_text("gone in the next zip", encoding="utf-8")
+        project = replace(self.project, repository="", bundle="Pack-Layer", bundle_name="Pack")
+        runner = Runner(self.output.append)
+
+        with self.assertRaisesRegex(SetupRequired, "Pack zip was extracted to"):
+            self.library.build(project, False, runner)
+        with self.assertRaisesRegex(OperationError, "no Pack-Layer folder"):
+            self.library.import_bundle(project, self.root, runner)
+        # The layer's own folder is taken for the extracted one.
+        self.assertEqual(self.library.bundle_root(project, layer), extracted)
+
+        self.assertTrue(self.library.import_bundle(project, layer, runner))
+        source = self.library.source(project)
+        self.assertFalse((source / "target" / "stale.exe").exists())
+        first = self.library.build(project, True, runner)
+        self.assertEqual(self.library.revision(project), first)
+        self.assertFalse(self.library.import_bundle(project, extracted, runner))
+        with self.assertRaisesRegex(OperationError, "no upstream to check"):
+            self.library.check_update(project, runner)
+
+        (layer / "old.txt").unlink()
+        (layer / "game_runner.py").write_text("import sys\nprint('newer zip', sys.argv[1])\n", encoding="utf-8")
+        (source / "target").mkdir()
+        (source / "target" / "kept").write_text("build output", encoding="utf-8")
+        self.assertTrue(self.library.import_bundle(project, extracted, runner))
+        self.assertFalse((source / "old.txt").exists())
+        self.assertTrue((source / "target" / "kept").exists())
+        second = self.library.build(project, False, runner)
+        self.assertNotEqual(second, first)
+        self.assertEqual(self.git(source, "rev-list", "--count", "HEAD"), "2")
 
     def test_clone_build_update_and_launch(self):
         first = self.git(self.origin, "rev-parse", "HEAD")
@@ -622,7 +663,7 @@ class LibraryTests(unittest.TestCase):
         first, second = (call.kwargs["env"] for call in run.call_args_list)
         self.assertEqual(first["VICTORY_PIPELINE_SLOW_WORKERS"], second["VICTORY_PIPELINE_SLOW_WORKERS"])
         kinds = {project.key: bool(project.recipes[next(iter(project.recipes))].warmup_pipelines) for project in PROJECTS}
-        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt"])
+        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
 
     def test_warm_up_runs_with_the_launch_environment_and_worker_count(self):
         revision = self.build()
