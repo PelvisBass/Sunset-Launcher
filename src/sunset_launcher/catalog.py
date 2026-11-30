@@ -737,6 +737,121 @@ TUFF_RECIPES = {
 }
 
 
+FOXHOUND_REPOSITORY = "https://github.com/readmet3xt-lab/foxhound"
+# The Victory fork VIctory-NVIDIA and its forks come from, tuned for NVIDIA RTX. It has no `victory play`: its own
+# launcher (Foxhound.exe, launcher/Launcher.cs) sets these switches, the ones tested on an RTX 4070 SUPER, and starts
+# `victory run <exe> --console <profile> --execute`. Its settings are the Game settings below, as that launcher maps
+# them; a picked setting wins over these.
+FOXHOUND_LEAVE_OUT = "02384a60fda6f2d0,731a39171b568298"
+FOXHOUND_LAUNCH_ENV = (
+    ("VICTORY_THIN", "1"), ("VICTORY_JOIN_PARTS", "8"), ("VICTORY_RELAY", "2"), ("VICTORY_RELAY_COPY", "1"),
+    ("VICTORY_WIDE_BACK", "1"), ("VICTORY_CARD_REHASH_RUNS", "1"), ("VICTORY_JOIN_COPIES", "1"),
+    ("VICTORY_CARD_STEPS", "2"), ("VICTORY_CARD_AWAKE", "1"), ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
+    ("VICTORY_INDIRECT_WINDOW", "1"), ("VICTORY_INDIRECT_BATCH", "2"), ("VICTORY_UPLOAD_AHEAD", "1"),
+    ("VICTORY_SHOW_AFTER", "1"), ("VICTORY_MAP_THREADS", "1"), ("VICTORY_WC_NO_BACK", "1"),
+    ("VICTORY_WC_NO_BACK_MIN_KB", "1024"), ("VICTORY_SOFT_VIEWS", "copies"), ("VICTORY_TEXTURE_POOL", "1"),
+    ("VICTORY_RIPE_BLOCKS", "0"), ("VICTORY_TEXTURE_NO_WAIT", "1"), ("VICTORY_TEXTURE_CATCHUP", "0"),
+    ("VICTORY_TEXTURE_STAGE_MS", "16"), ("VICTORY_LEVELS_ON_DEMAND", "0"), ("VICTORY_PRELUDE_UPLOADS", "1"),
+    ("VICTORY_SHOW_NEW_LATER", "1"), ("VICTORY_POOL_SMALL", "0"), ("VICTORY_TABLED_REREAD", "1"),
+    ("VICTORY_QUEUE_HOST_TEXTURES", "0"), ("VICTORY_TEXSPK_PASS_MS", "8"), ("VICTORY_PASSES_HOT", "1"),
+    ("VICTORY_FAULT_UNLOCKED", "1"), ("VICTORY_STORE_BESIDE", "1"), ("VICTORY_GUARD_HOT", "50"),
+    ("VICTORY_HEAP_SYNC_FIRST", "1"), ("VICTORY_SYNC_IN_PLACE", "1"), ("VICTORY_SPANS_QUICK", "1"),
+    ("VICTORY_SYNC_FINE", "1"), ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"), ("VICTORY_HELPER_PRIORITY", "1"),
+    ("VICTORY_AMBIENT", "0.8"), ("VICTORY_AMBIENT_AIR", "1.5"), ("VICTORY_AMBIENT_SPECULAR", "1"),
+    ("VICTORY_EARLY_DEPTH", "1"), ("VICTORY_LEAVE_OUT", FOXHOUND_LEAVE_OUT), ("VICTORY_PIPELINE_BOOK", "1"),
+)
+FOXHOUND_CHOICES = (
+    # The 1440p output needs the Series X profile (`victory run` refuses it on Series S), so the resolution picks
+    # the profile, as in foxhound's launcher. 1080p upscaled to 1440p is its script launcher's.
+    Choice("resolution", "Resolution", (
+        Option("1440", "1440p: Series X profile (tested)", args=("--console", "series-x"),
+               settings=(("VICTORY_NATIVE_1440P", "1"),)),
+        Option("1080to1440", "1080p upscaled to 1440p: Series X profile", args=("--console", "series-x"),
+               settings=(("VICTORY_RENDER_1080P", "1"),)),
+        Option("4k", "4K: Series X profile", args=("--console", "series-x")),
+        Option("1080", "1080p class: Series S profile (lightest)", args=("--console", "series-s")),
+    ), tip="The console profile the title runs on, and its output size. Series S is the lightest on the card's "
+           "memory, for cards under 12 GB."),
+    Choice("dlss", "DLSS", tuple(
+        Option(mode, label, settings=(("VICTORY_DLSS", "1"), ("VICTORY_DLSS_MODE", mode)))
+        for mode, label in (("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance"),
+                            ("dlaa", "DLAA (scene at full size)"))
+    ) + (Option("off", "Off (the title's own upscaling)"),),
+        tip="Needs NVIDIA's DLSS files, which the launcher offers to download when it builds."),
+    Choice("display", "Display", (
+        Option("fullscreen", "Fullscreen (borderless)", settings=(("VICTORY_DISPLAY", "fullscreen"),)),
+        Option("borderless", "Borderless window", settings=(("VICTORY_DISPLAY", "borderless"),)),
+        Option("windowed", "Window with a title bar", settings=(("VICTORY_DISPLAY", "windowed"),)),
+    )),
+    Choice("framegen", "Frame generation", (
+        Option("off", "Off"),
+        Option("2", "DLSS 2x (RTX 40 or later)", settings=(("VICTORY_FRAMEGEN", "1"),)),
+        *(Option(times, f"DLSS {times}x (RTX 50, untested upstream)",
+                 settings=(("VICTORY_FRAMEGEN", "1"), ("VICTORY_FRAMEGEN_FRAMES", times))) for times in ("3", "4")),
+        Option("fsr", "AMD FSR 3, 2x", settings=(("VICTORY_FSR_FRAMEGEN", "1"), ("VICTORY_FG_RECT", "auto"),
+                                                ("VICTORY_FG_BARS_CLEAR", "1"))),
+        Option("lossless", "Lossless Scaling (start it yourself)", settings=(
+            ("VICTORY_DISPLAY", "windowed"), ("VICTORY_TEARING", "0"), ("VICTORY_HELPER_PRIORITY", "0"))),
+    ), tip="DLSS frame generation needs DLSS on and full screen. FSR 3 needs AMD's FidelityFX files in a fidelityfx "
+           "folder beside victory.exe, and DLSS upscaling on the Series X profile. Lossless Scaling sets the game up "
+           "for that app, as foxhound's launcher does: a window, helper threads at normal priority."),
+    Choice("vram", "VRAM limit", (Option("auto", "Auto (what the driver reports)"),) + tuple(
+        Option(gb, f"{gb} GB", settings=(("VICTORY_VRAM_BUDGET_MB", str(int(gb) * 1024)),))
+        for gb in ("6", "8", "10", "12", "16", "20", "24")
+    ), tip="The most of the card's memory the layer plans with. Upstream's tested setup uses 11.6 GB at 1440p."),
+    Choice("textures", "Texture loading", (
+        Option("sharp", "All detail loaded (sharp)"),
+        Option("ondemand", "Detail on demand (less VRAM, can blur)", settings=(("VICTORY_LEVELS_ON_DEMAND", "1"),)),
+    )),
+    Choice("water", "Water", (
+        Option("light", "With its light (dark patches can show)"),
+        Option("nopatches", "No dark patches (darker water, faster)",
+               settings=(("VICTORY_LEAVE_OUT", FOXHOUND_LEAVE_OUT + ",5dc3b25986622949,6f225b641c5b0708"),)),
+    ), tip="Two of the water's light programs leave some tiles black on NVIDIA; leaving them out removes the "
+           "patches, and the water looks darker and bluer."),
+    Choice("ambient", "Dark areas", tuple(
+        Option(level, label, settings=(("VICTORY_AMBIENT", level),)) for level, label in (
+            ("0.8", "As tested (0.8)"), ("0.6", "Darker (0.6)"), ("1.0", "Brighter (1.0)"), ("1.3", "Bright (1.3)"),
+            ("1.6", "Brightest (1.6)"),
+        )
+    ), tip="With ray tracing off, how much of the indirect-light estimate lifts rooms and shadows."),
+    Choice("rt", "Ray tracing", (
+        Option("off", "Off"),
+        Option("on", "On (slow, broken)", settings=(("VICTORY_BVH_BUILDER", "1"),)),
+    ), tip="The title's own ray tracing (VICTORY_BVH_BUILDER): slow and with a broken picture on this base."),
+    Choice("fps", "Frame rate", (
+        Option("title", "30 fps (the title's own)"),
+        Option("40", "40 fps (experimental)", settings=(("VICTORY_FRAME_INTERVAL_MS", "25"),)),
+        Option("60", "60 fps (experimental)", settings=(("VICTORY_FRAME_INTERVAL_MS", "16.667"),)),
+    ), tip="The rate the title is told to run at: smoother, not faster. With 60 fps and DLSS, two upstream runs "
+           "stopped where the world first loads."),
+    Choice("log", "Log", (
+        Option("full", "Full (for bug reports)"),
+        Option("warn", "Warnings only", settings=(("VICTORY_LOG", "warn"),)),
+    )),
+)
+FOXHOUND_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(replace(recipe.steps[0], label="Build foxhound"),),
+        command=("{artifact}", "run", "{game}", "--execute", "{options}"),
+        launch_paths=VICTORY_LAUNCH_PATHS,
+        **FORK_WARMUP,
+        launch_env=FOXHOUND_LAUNCH_ENV,
+        streamline=True,
+        console_modes=(),
+        choices=FOXHOUND_CHOICES,
+        options_hint="Put -- before arguments for the game",
+        launch_note=(
+            "Uses the switches foxhound's own launcher sets. Its F1 settings window is part of that launcher, so "
+            "change settings here instead. DLSS uses NVIDIA's files, which the launcher offers to download when it "
+            "builds." + (" Proton launch is experimental." if host == "linux" else "")
+        ),
+    )
+    for host, recipe in VICTORY_RECIPES.items()
+}
+
+
 XMEM_REPOSITORY = "https://github.com/lobomfz/VIctory-xmem"
 # VIctory on Linux with an AMD card: a patched RADV maps the title's memory straight into the GPU. Its own setup.sh
 # fetches and builds Mesa, vkd3d-proton, a wineserver for the Wine it finds (Proton when there is one), the Windows
@@ -922,6 +1037,16 @@ PROJECTS = (
         recipes=SCARLETT_RECIPES,
         game_input="file",
         accent="#9fe0a8",
+    ),
+    Project(
+        key="foxhound",
+        name="foxhound",
+        description="The Victory fork VIctory-NVIDIA comes from, tuned for NVIDIA RTX: DLSS, frame generation, native 1440p.",
+        repository=FOXHOUND_REPOSITORY,
+        setup_url=f"{FOXHOUND_REPOSITORY}#build-it-yourself-instead",
+        recipes=FOXHOUND_RECIPES,
+        game_input="file",
+        accent="#f4a259",
     ),
     Project(
         key="nvidia",

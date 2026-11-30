@@ -44,13 +44,13 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton", "proton"],
+                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
                 {project.key: recipe_for(project) and recipe_for(project).runtime for project in PROJECTS},
                 {"xcl": "native", "victory": "native", "tuxbox": None, "hyphennn": "native",
-                 "dexnom": "native", "cool_fox": "native", "scarlett_3070": "native", "nvidia": "native",
+                 "dexnom": "native", "cool_fox": "native", "scarlett_3070": "native", "foxhound": "native", "nvidia": "native",
                  "tuff": "native", "xmem": None,
                  "miranda": "native", "nvidia_rt": "native"},
             )
@@ -114,7 +114,7 @@ class RecipeTests(unittest.TestCase):
         }
         self.assertEqual(kinds, {
             "xcl": {"total"}, "victory": {"file"}, "tuxbox": {"none"}, "cool_fox": {"count"},
-            "scarlett_3070": {"count"}, "nvidia": {"count"}, "tuff": {"count"},
+            "scarlett_3070": {"count"}, "foxhound": {"count"}, "nvidia": {"count"}, "tuff": {"count"},
             "xmem": {"count"}, "miranda": {"count"}, "nvidia_rt": {"count"},
         })
         values = {"artifact": "layer.exe", "game": "Game.exe", "game_dir": "Games", "venv_python": "python"}
@@ -156,6 +156,7 @@ class RecipeTests(unittest.TestCase):
             "dexnom": ["layer.exe", "run", "Game.exe", "--execute", "--console", "series-s", "--unimplemented", "trap", "--flag", "value"],
             "cool_fox": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
             "scarlett_3070": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
+            "foxhound": ["layer.exe", "run", "Game.exe", "--execute", "--flag", "value"],
             "nvidia": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "tuff": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "miranda": ["layer.exe", "play", "Game.exe", "--flag", "value"],
@@ -568,6 +569,40 @@ class LibraryTests(unittest.TestCase):
         threads = dict(project.recipes["windows"].launch_env).get("VICTORY_THIN_THREADS")
         self.assertEqual(threads, "12" if (os.cpu_count() or 0) >= 16 else None)
 
+    def test_foxhound_runs_with_its_launchers_switches_and_settings(self):
+        project = next(project for project in PROJECTS if project.key == "foxhound")
+        self.assertEqual(project.repository, "https://github.com/readmet3xt-lab/foxhound")
+        runner = Runner(self.output.append)
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.dict(os.environ, {}, clear=False) as environ,
+            patch.object(self.library, "revision", return_value="fixture"),
+            patch.object(runner, "run") as run,
+        ):
+            for key in [key for key in environ if key.startswith("VICTORY_")]:
+                del environ[key]
+            self.library.launch(project, str(self.game), None, runner, options="-- --title-arg")
+            command, env = run.call_args.args[0], run.call_args.kwargs["env"]
+            # Its launcher's defaults: Series X at a native 1440p, DLSS Quality, fullscreen.
+            self.assertEqual(command[1:], ["run", str(self.game), "--execute", "--console", "series-x", "--", "--title-arg"])
+            self.assertEqual((env["VICTORY_NATIVE_1440P"], env["VICTORY_DLSS_MODE"], env["VICTORY_DISPLAY"]),
+                             ("1", "quality", "fullscreen"))
+            self.assertEqual((env["VICTORY_THIN"], env["VICTORY_FAULT_UNLOCKED"]), ("1", "1"))
+            self.assertNotIn("VICTORY_BVH_BUILDER", env)
+
+            # Series S is picked with its resolution, and picked settings win over the layer's own.
+            choices = {"resolution": "1080", "water": "nopatches", "ambient": "1.3", "framegen": "lossless",
+                       "rt": "on", "vram": "8", "dlss": "off"}
+            self.library.launch(project, str(self.game), None, runner, choices=choices)
+            command, env = run.call_args.args[0], run.call_args.kwargs["env"]
+        self.assertEqual(command[command.index("--console") + 1], "series-s")
+        self.assertNotIn("VICTORY_NATIVE_1440P", env)
+        self.assertNotIn("VICTORY_DLSS", env)
+        self.assertEqual(env["VICTORY_LEAVE_OUT"], "02384a60fda6f2d0,731a39171b568298,5dc3b25986622949,6f225b641c5b0708")
+        self.assertEqual((env["VICTORY_AMBIENT"], env["VICTORY_DISPLAY"], env["VICTORY_HELPER_PRIORITY"]),
+                         ("1.3", "windowed", "0"))
+        self.assertEqual((env["VICTORY_BVH_BUILDER"], env["VICTORY_VRAM_BUDGET_MB"]), ("1", "8192"))
+
     def test_pipelines_are_made_only_when_asked(self):
         project = next(project for project in PROJECTS if project.key == "nvidia_rt")
         runner = Runner(self.output.append)
@@ -587,7 +622,7 @@ class LibraryTests(unittest.TestCase):
         first, second = (call.kwargs["env"] for call in run.call_args_list)
         self.assertEqual(first["VICTORY_PIPELINE_SLOW_WORKERS"], second["VICTORY_PIPELINE_SLOW_WORKERS"])
         kinds = {project.key: bool(project.recipes[next(iter(project.recipes))].warmup_pipelines) for project in PROJECTS}
-        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt"])
+        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt"])
 
     def test_warm_up_runs_with_the_launch_environment_and_worker_count(self):
         revision = self.build()

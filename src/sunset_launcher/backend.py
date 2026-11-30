@@ -841,7 +841,11 @@ class Library:
             configure_gpu_cache(self.project_dir(project), env)
         if launch_env or recipe.run_env:
             env = os.environ.copy() if env is None else env
-            for key, value in (*recipe.run_env, *launch_env):
+            for key, value in recipe.run_env:
+                env.setdefault(key, value)
+            # A picked setting comes after the layer's own and wins over it, as with settings_arg; the user's
+            # environment still wins over both.
+            for key, value in dict(launch_env).items():
                 env.setdefault(key, value)
         if extra_env:
             env = os.environ.copy() if env is None else env
