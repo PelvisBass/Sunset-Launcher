@@ -64,10 +64,13 @@ _TOTAL_PROGRESS = re.compile(r"\s*(?P<done>\d+)/(?P<total>\d+) \(\d+ s\)\s*")
 _TOTAL_START = re.compile(r"precompiling (?P<total>\d+) shaders\b")
 # Cool Fox and its successors: "4000 shaders in the cache, 52 s"
 _COUNT_PROGRESS = re.compile(r"(?P<done>\d+) shaders in the cache[,\s]")
-# Their `victory warm`: "88629 pipelines known, 0 made before (56280b89f0ca09bd), 0 bad; 88629 to make, 8 processes",
-# then "40 of 88629, 12 s".
-_PIPELINES_START = re.compile(r"\d+ pipelines known, \d+ made before \([^)]*\), \d+ bad; (?P<total>\d+) to make\b")
-_PIPELINES_PROGRESS = re.compile(r"(?P<done>\d+) of (?P<total>\d+), \d+ s")
+# Their `victory warm`: "88629 pipelines known, 0 made before (56280b89f0ca09bd), 0 bad; 88629 to make, 8 processes"
+# ("made before by this program (...)" in victory-fork's), then "40 of 88629, 12 s" (victory-fork: "<phase>: 40 of
+# 88629, 12 s").
+_PIPELINES_START = re.compile(r"\d+ pipelines known, \d+ made before[^;]*?, \d+ bad; (?P<total>\d+) to make\b")
+_PIPELINES_PROGRESS = re.compile(r"(?:(?P<stage>[a-z][a-z ]*): )?(?P<done>\d+) of (?P<total>\d+), \d+ s")
+# DexNom's `victory warm`: "    12 s  4000 shaders".
+_SECONDS_COUNT = re.compile(r"\s*\d+ s {2}(?P<done>\d+) shaders")
 
 
 def parse_warmup_progress(line: str) -> WarmupProgress | None:
@@ -78,7 +81,8 @@ def parse_warmup_progress(line: str) -> WarmupProgress | None:
     if match := _PIPELINES_START.match(line):
         return WarmupProgress(0, int(match["total"]), "pipelines", "pipelines")
     if match := _PIPELINES_PROGRESS.fullmatch(line):
-        return WarmupProgress(int(match["done"]), int(match["total"]), "pipelines", "pipelines")
+        stage = match["stage"] or "pipelines"
+        return WarmupProgress(int(match["done"]), int(match["total"]), "shaders" if "shader" in stage else "pipelines", stage)
     if match := _TOTAL_PROGRESS.fullmatch(line):
         return WarmupProgress(int(match["done"]), int(match["total"]), "shaders")
     if match := _FILE_PROGRESS.match(line):
@@ -86,7 +90,7 @@ def parse_warmup_progress(line: str) -> WarmupProgress | None:
             # Proton runs print Windows paths, so split on either separator.
             int(match["done"]), int(match["total"]), match["unit"], re.split(r"[\\/]", match["stage"].strip())[-1],
         )
-    if match := _COUNT_PROGRESS.match(line):
+    if match := _COUNT_PROGRESS.match(line) or _SECONDS_COUNT.fullmatch(line):
         return WarmupProgress(int(match["done"]), None, "shaders")
     return None
 
@@ -854,15 +858,25 @@ class Library:
         proton: ProtonInstall | None, runner: Runner, *, prepared_prefix: Path | None, options: str,
         console_mode: str | None, extra_args: Sequence[str] | None = None, extra_env: dict[str, str] | None = None,
         proton_verb: str = "run", settings_as_args: bool = False, choices: dict[str, str] | None = None,
+        choice_args: bool = False, written: frozenset[str] = frozenset(),
     ) -> tuple[list[str], dict[str, str] | None, Path]:
-        """Build a launch-style command with the runtime, cache and setting environment a launch uses."""
+        """Build a launch-style command with the runtime, cache and setting environment a launch uses.
+
+        written: settings already written into the in-game menu's file, left out of the settings passed here.
+        choice_args: the picked options' arguments go before extra_args too (a warm-up that takes them).
+        """
         option_env, option_args = parse_launch_options(options)
         user_settings = dict(option_env)
         picked = [choice.option((choices or {}).get(choice.key)) for choice in recipe.choices]
         # The picked settings count as the layer's own; their arguments go to the launch command only.
-        launch_env = (*recipe.launch_env, *(item for option in picked for item in option.settings))
+        launch_env = tuple(
+            (key, value) for key, value in (*recipe.launch_env, *(item for option in picked for item in option.settings))
+            if key not in written
+        )
         if extra_args is None:
             option_args = [*(arg for option in picked for arg in option.args), *option_args]
+        elif choice_args:
+            extra_args = [*(arg for option in picked for arg in option.args), *extra_args]
         if (settings_as_args and recipe.settings_arg) or recipe.settings_words:
             # The user's entries come after the layer's, so they win.
             moved = [(key, value) for key, value in (*launch_env, *option_env.items()) if key.startswith("VICTORY_")]
@@ -1004,19 +1018,40 @@ class Library:
             return None
         return local / recipe.menu_file
 
-    def _clear_menu_choices(self, project: Project, recipe: Recipe, runner: Runner) -> None:
-        """Take the in-game menu's saves for the launcher's game settings out, so the launcher's picks apply."""
+    def _apply_menu_choices(
+        self, project: Project, recipe: Recipe, runner: Runner, choices: dict[str, str] | None,
+    ) -> frozenset[str]:
+        """Take the in-game menu's saves for the launcher's game settings out, so the launcher's picks apply, and
+        write the picked values of the menu's own keys in their place, as the menu saves them: an empty value is the
+        switch unset, which a setting passed to the layer cannot say. Returns the keys written."""
         path = self.menu_file(project, recipe)
-        if path is None or not recipe.menu_keys or not path.is_file():
-            return
-        # newline="": the file keeps its own line endings (\r\n from the game's menu).
-        with path.open(encoding="utf-8", errors="replace", newline="") as file:
-            lines = file.read().splitlines(keepends=True)
+        if path is None or not recipe.menu_keys:
+            return frozenset()
+        picked = {
+            key: value
+            for choice in recipe.choices
+            for key, value in choice.option((choices or {}).get(choice.key)).settings
+            if key in recipe.menu_keys
+        }
+        lines: list[str] = []
+        if path.is_file():
+            # newline="": the file keeps its own line endings (\r\n from the game's menu).
+            with path.open(encoding="utf-8", errors="replace", newline="") as file:
+                lines = file.read().splitlines(keepends=True)
+        elif not picked or not path.parent.parent.is_dir():
+            # No menu file yet, and (under Proton) no prefix to write one into: the settings go to the layer.
+            return frozenset()
         kept = [line for line in lines if line.split("=", 1)[0].strip() not in recipe.menu_keys]
-        if len(kept) != len(lines):
+        if kept and not kept[-1].endswith(("\n", "\r")):
+            kept[-1] += "\r\n"
+        written = [f"{key}={value}\r\n" for key, value in picked.items()]
+        if kept != lines or written:
+            path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("w", encoding="utf-8", newline="") as file:
-                file.write("".join(kept))
-            runner.output(f"Game settings from the launcher replace {len(lines) - len(kept)} saved by the in-game menu.\n")
+                file.write("".join(kept + written))
+        if removed := len(lines) - len(kept):
+            runner.output(f"Game settings from the launcher replace {removed} saved by the in-game menu.\n")
+        return frozenset(picked)
 
     def launch(
         self, project: Project, raw_game: str, proton: ProtonInstall | None,
@@ -1027,12 +1062,12 @@ class Library:
         if self.revision(project) is None:
             raise OperationError("Build this project successfully before launching.")
         game = self.game_path(project, raw_game)
+        written = self._apply_menu_choices(project, recipe, runner, choices)
         command, env, cwd = self._invocation(
             project, recipe, recipe.command, game, proton, runner,
             prepared_prefix=prepared_prefix, options=options, console_mode=console_mode, settings_as_args=True,
-            choices=choices,
+            choices=choices, written=written,
         )
-        self._clear_menu_choices(project, recipe, runner)
         runner.run(command, cwd, env=env)
 
     def warm_up(
@@ -1068,10 +1103,12 @@ class Library:
         for template in templates:
             if template is recipe.warmup_pipelines:
                 runner.output("\nMaking the GPU pipelines earlier runs recorded…\n")
+            # A pipeline warm-up that takes the game settings makes the pipelines for them, as the launch would.
+            takes_choices = template is recipe.warmup_pipelines and recipe.warmup_pipelines_choices
             command, env, cwd = self._invocation(
                 project, recipe, template, game, proton, runner, prepared_prefix=prepared_prefix,
                 options=options, console_mode=console_mode, extra_args=extra_args, extra_env=dict(extra_env),
-                proton_verb="runinprefix", choices=choices,
+                proton_verb="runinprefix", choices=choices, settings_as_args=takes_choices, choice_args=takes_choices,
             )
             runner.run(command, cwd, env=env)
         return revision

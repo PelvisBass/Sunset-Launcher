@@ -1256,9 +1256,9 @@ class MainWindow(QMainWindow):
             "The waits in game are the GPU making pipelines, not the shader translation. This makes every pipeline "
             "your earlier sessions recorded, so the game finds them ready. It takes longer than the shaders alone, "
             "most of all the first time and after a layer update; other times it only adds new ones. You can pause "
-            "or cancel it, and the next warm-up continues where it stopped. For Cool Fox, Scarlett 3070, "
-            "foxhound, VIctory-NVIDIA, VIctory-TUFF, VIctory-xmem, Miranda and VIctory-NVIDIA-RT; the warm-up "
-            "before a launch skips it.", "muted", wrap=True,
+            "or cancel it, and the next warm-up continues where it stopped. For victory-fork (with your game "
+            "settings), Cool Fox, Scarlett 3070, foxhound, VIctory-NVIDIA, VIctory-TUFF, VIctory-xmem, Miranda, "
+            "VIctory-NVIDIA-RT and the Whiplash layers; the warm-up before a launch skips it.", "muted", wrap=True,
         )
         options.addWidget(self.warm_pipelines_note, 4, 0, 1, 2)
         options.addWidget(rule(), 5, 0, 1, 2)
@@ -1694,8 +1694,9 @@ class MainWindow(QMainWindow):
             "count": "Reports how many shaders are cached so far, without a total, so there is no time left estimate. "
                      "Pipelines, when they follow, show a total and time left.",
             "none": "Prepares shaders with its own per-title profiles and reports no counts. Follow it in Activity.",
-        }[kind] if recipe is not None and recipe.warmup else "Install XCL, Victory, Cool Fox, Scarlett 3070, foxhound, VIctory-NVIDIA, VIctory-TUFF, "
-                       "VIctory-xmem, Miranda, VIctory-NVIDIA-RT or TuxBox to warm up shaders.")
+        }[kind] if recipe is not None and recipe.warmup else "Install XCL, Victory, victory-fork, DexNom Runtime, Cool Fox, Scarlett 3070, foxhound, "
+                       "VIctory-NVIDIA, VIctory-TUFF, VIctory-xmem, Miranda, VIctory-NVIDIA-RT, a Whiplash layer or "
+                       "TuxBox to warm up shaders.")
         self.warm_captions["left"].setText("Time left (file)" if kind == "file" else "Time left")
         self.warm_subject.setText(project.name if project is not None else "")
         self.warm_pipelines.setEnabled(recipe is not None and bool(recipe.warmup_pipelines))

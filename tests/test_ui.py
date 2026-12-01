@@ -120,7 +120,9 @@ class DesktopTests(unittest.TestCase):
                 self.assertFalse(window.choices_box.isHidden())
                 self.assertEqual(window.choices_summary.text(), "")
                 controls = window.choice_controls
-                self.assertEqual(len(controls), 15)
+                # PLAY.cmd's questions, then every other row of the fork's F1 menu.
+                self.assertEqual(len(controls), len(recipe_for(window.selected).choices))
+                self.assertGreater(len(controls), 40)
                 self.assertNotIsInstance(controls["console"], QComboBox)  # Two options: buttons
                 self.assertEqual((controls["console"].currentData(), controls["dlss"].currentData()), ("series-x", "quality"))
                 for key, value in (("console", "series-s"), ("dlss", "performance"), ("rt", "on")):
@@ -205,7 +207,7 @@ class DesktopTests(unittest.TestCase):
                 window.launch_options.setText("XCL_NETWORK=1")
                 window.rows["tuxbox"].click()
                 self.assertEqual(window.launch_options.text(), "")
-                self.assertIn("--mangohud", window.launch_options.placeholderText())
+                self.assertIn("--app-id", window.launch_options.placeholderText())
                 window.launch_options.setText("--offline")
                 window.rows["xcl"].click()
                 self.assertEqual(window.launch_options.text(), "XCL_NETWORK=1")
