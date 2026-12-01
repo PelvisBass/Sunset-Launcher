@@ -326,7 +326,10 @@ class LibraryTests(unittest.TestCase):
         self.root = Path(folder.name).resolve()
         config = self.root / "git-test.config"
         config.touch()
-        git_environment = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"})
+        # LOCALAPPDATA: a launch writes game settings into the in-game menu's file there, never the real one.
+        git_environment = patch.dict(os.environ, {
+            "GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1", "LOCALAPPDATA": str(self.root / "LocalAppData"),
+        })
         git_environment.start()
         self.addCleanup(git_environment.stop)
 
