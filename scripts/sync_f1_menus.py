@@ -61,7 +61,7 @@ def _strings(text: str) -> list[str]:
 
 def _pairs(text: str) -> tuple[tuple[str, str], ...]:
     found = _strings(text)
-    return tuple(zip(found[0::2], found[1::2]))
+    return tuple(zip(found[0::2], found[1::2], strict=True))
 
 
 def _sentence(text: str) -> str:
@@ -72,7 +72,8 @@ def _sentence(text: str) -> str:
             return NAMES[w]
         if w == "A":
             return "a"
-        if w in CAPITALS or re.fullmatch(r"F\d+|[A-Z]|[A-Z]\d+|\d+[A-Z]*\d+[A-Z]*", w) and not re.fullmatch(r"\d+X\d*|\d+P|\d+MS|\d+X", w):
+        kept = re.fullmatch(r"F\d+|[A-Z]|[A-Z]\d+|\d+[A-Z]*\d+[A-Z]*", w) and not re.fullmatch(r"\d+X\d*|\d+P|\d+MS", w)
+        if w in CAPITALS or kept:
             return w if not re.fullmatch(r"\d+[A-Z]+", w) else w.lower()
         return w.lower()
 

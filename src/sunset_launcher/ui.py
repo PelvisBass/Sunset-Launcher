@@ -70,6 +70,19 @@ def fetch_latest_release() -> str | None:
     return latest_release(result.stdout) if result.returncode == 0 else None
 
 
+def _name_list(names, last: str = "and") -> str:
+    """Names joined as a sentence lists them: "A, B and C"."""
+    names = list(names)
+    return f"{', '.join(names[:-1])} {last} {names[-1]}" if len(names) > 1 else "".join(names)
+
+
+# The warm-up page's note when no installed layer has a warm-up, from the layers that have one here.
+WARMUP_HINT = "Install " + _name_list(
+    (project.name for project in available_projects() if recipe_for(project) is not None and recipe_for(project).warmup),
+    "or",
+) + " to warm up shaders."
+
+
 def label(value: str, style: str = "", *, wrap: bool = False) -> QLabel:
     widget = QLabel(value)
     widget.setTextFormat(Qt.TextFormat.PlainText)
@@ -182,12 +195,29 @@ def initials_badge(project: Project) -> QLabel:
 
 
 CONSOLE_LABELS = {"auto": "Automatic", "series-x": "Series X", "series-s": "Series S"}
+# Two options show as buttons when both labels fit a button this long; longer ones get a list.
+SEGMENT_LABEL_LIMIT = 14
 
 
 def section(title: str) -> QLabel:
     heading = label(title.upper(), "section")
     heading.setContentsMargins(0, 6, 0, 0)
     return heading
+
+
+class ElidedLabel(QLabel):
+    """A one-line label that shortens its text with an ellipsis instead of widening its column."""
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.contentsRect().width())
+        self.style().drawItemText(
+            painter, self.contentsRect(), int(self.alignment()), self.palette(), self.isEnabled(), text,
+            self.foregroundRole(),
+        )
 
 
 class SegmentedControl(QWidget):
@@ -1256,9 +1286,10 @@ class MainWindow(QMainWindow):
             "The waits in game are the GPU making pipelines, not the shader translation. This makes every pipeline "
             "your earlier sessions recorded, so the game finds them ready. It takes longer than the shaders alone, "
             "most of all the first time and after a layer update; other times it only adds new ones. You can pause "
-            "or cancel it, and the next warm-up continues where it stopped. For victory-fork (with your game "
-            "settings), Cool Fox, Scarlett 3070, foxhound, VIctory-NVIDIA, VIctory-TUFF, VIctory-xmem, Miranda, "
-            "VIctory-NVIDIA-RT and the Whiplash layers; the warm-up before a launch skips it.", "muted", wrap=True,
+            "or cancel it, and the next warm-up continues where it stopped. For "
+            + _name_list(project.name for project in PROJECTS
+                         if any(recipe.warmup_pipelines for recipe in project.recipes.values()))
+            + "; the warm-up before a launch skips it.", "muted", wrap=True,
         )
         options.addWidget(self.warm_pipelines_note, 4, 0, 1, 2)
         options.addWidget(rule(), 5, 0, 1, 2)
@@ -1363,16 +1394,21 @@ class MainWindow(QMainWindow):
         self.choices_section.setVisible(bool(choices))
         saved = self._layer_choices(project)
         for row, choice in enumerate(choices):
-            title = label(choice.label)
+            # Long names (the F1 menus have some) end in an ellipsis rather than push the pickers past the panel's
+            # edge; the tooltip has the whole name.
+            title = ElidedLabel(choice.label)
             title.setProperty("fieldLabel", True)
-            control: QComboBox | SegmentedControl = SegmentedControl() if len(choice.options) <= 2 else QComboBox()
+            title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            # Buttons for two short options; a list otherwise, so no option's label is cut short.
+            short = len(choice.options) <= 2 and all(len(option.label) <= SEGMENT_LABEL_LIMIT for option in choice.options)
+            control: QComboBox | SegmentedControl = SegmentedControl() if short else QComboBox()
             if isinstance(control, QComboBox):
                 control.setFixedWidth(250)  # One width, so the lists line up
             for option in choice.options:
                 control.addItem(option.label, option.value)
             control.setCurrentIndex(max(0, control.findData(saved[choice.key])))
             control.setToolTip(choice.tip)
-            title.setToolTip(choice.tip)
+            title.setToolTip(f"{choice.label}\n{choice.tip}".rstrip())
             title.setBuddy(control)
             control.activated.connect(lambda index, key=choice.key, picker=control: self._save_choice(key, picker))
             self.choices_grid.addWidget(title, row, 0)
@@ -1694,9 +1730,7 @@ class MainWindow(QMainWindow):
             "count": "Reports how many shaders are cached so far, without a total, so there is no time left estimate. "
                      "Pipelines, when they follow, show a total and time left.",
             "none": "Prepares shaders with its own per-title profiles and reports no counts. Follow it in Activity.",
-        }[kind] if recipe is not None and recipe.warmup else "Install XCL, Victory, victory-fork, DexNom Runtime, Cool Fox, Scarlett 3070, foxhound, "
-                       "VIctory-NVIDIA, VIctory-TUFF, VIctory-xmem, Miranda, VIctory-NVIDIA-RT, a Whiplash layer or "
-                       "TuxBox to warm up shaders.")
+        }[kind] if recipe is not None and recipe.warmup else WARMUP_HINT)
         self.warm_captions["left"].setText("Time left (file)" if kind == "file" else "Time left")
         self.warm_subject.setText(project.name if project is not None else "")
         self.warm_pipelines.setEnabled(recipe is not None and bool(recipe.warmup_pipelines))
@@ -1754,9 +1788,11 @@ class MainWindow(QMainWindow):
             if active else self.warm_button.toolTip()
         )
         self.warm_cancel.setVisible(active)
-        self.warm_button.setObjectName("" if active else "primary")
-        self.warm_button.style().unpolish(self.warm_button)
-        self.warm_button.style().polish(self.warm_button)
+        # This runs every second during a warm-up: restyle the button only when its look changes.
+        if self.warm_button.objectName() != ("" if active else "primary"):
+            self.warm_button.setObjectName("" if active else "primary")
+            self.warm_button.style().unpolish(self.warm_button)
+            self.warm_button.style().polish(self.warm_button)
         badge = (f"{fraction:.0%}" if fraction is not None else "…") if active else ""
         self.nav.button(WARMUP_PAGE).set_badge(badge)
 

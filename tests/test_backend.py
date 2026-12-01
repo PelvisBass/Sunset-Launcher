@@ -866,6 +866,18 @@ class LibraryTests(unittest.TestCase):
         self.library.launch(self.project, str(self.game), None, runner)
         self.assertIn(f"initial {self.game}\n", self.output)
 
+    def test_revision_follows_the_build_record(self):
+        revision = self.build()
+        self.assertEqual(self.library.revision(self.project), revision)
+        record = self.library.source(self.project).parent / "build.json"
+        info = json.loads(record.read_text(encoding="utf-8"))
+        # A record written again (another build) is read again, though its size stays the same.
+        record.write_text(json.dumps({**info, "revision": "f" * len(revision)}), encoding="utf-8")
+        os.utime(record, ns=(record.stat().st_atime_ns, record.stat().st_mtime_ns + 1_000_000))
+        self.assertEqual(self.library.revision(self.project), "f" * len(revision))
+        record.unlink()
+        self.assertIsNone(self.library.revision(self.project))
+
     def test_unsuccessful_offline_rebuild_restores_the_previous_executable_and_record(self):
         original = self.build()
         self.origin.rename(self.origin.with_name("unavailable"))

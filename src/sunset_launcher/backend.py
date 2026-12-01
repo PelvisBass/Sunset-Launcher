@@ -15,7 +15,7 @@ import sys
 import tempfile
 import zipfile
 from collections.abc import Callable, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Lock, Timer
@@ -295,10 +295,8 @@ class Runner:
 
     @staticmethod
     def _signal_group(pid: int, sig: int) -> None:
-        try:
+        with suppress(ProcessLookupError):
             os.killpg(pid, sig)
-        except ProcessLookupError:
-            pass
 
     def run(
         self,
@@ -408,6 +406,9 @@ def _copy_tree(source: Path, destination: Path, runner: Runner) -> set[str]:
 class Library:
     def __init__(self, data: Path):
         self.data = data
+        # Parsed build records by path, with the record's and the artifact's stat when read: the UI asks for every
+        # layer's revision on each refresh, and a record only changes when a build or delete writes it.
+        self._records: dict[Path, tuple[tuple[int, int, int, int], str | None]] = {}
 
     def project_dir(self, project: Project) -> Path:
         return self.data / "projects" / project.key
@@ -494,16 +495,28 @@ class Library:
 
     def revision(self, project: Project) -> str | None:
         recipe = recipe_for(project)
-        if recipe is None or not self._artifact(project, recipe).is_file():
+        if recipe is None:
             return None
+        record = self._record_path(project)
         try:
-            info = json.loads(self._record_path(project).read_text(encoding="utf-8"))
-            revision = info["revision"]
-            if info["artifact"] == recipe.artifact and isinstance(revision, str):
-                return revision
+            artifact, written = self._artifact(project, recipe).stat(), record.stat()
+        except OSError:
+            return None
+        if not stat.S_ISREG(artifact.st_mode):
+            return None
+        key = (artifact.st_mtime_ns, written.st_mtime_ns, written.st_size, written.st_ino)
+        cached = self._records.get(record)
+        if cached is not None and cached[0] == key:
+            return cached[1]
+        revision = None
+        try:
+            info = json.loads(record.read_text(encoding="utf-8"))
+            if info["artifact"] == recipe.artifact and isinstance(info["revision"], str):
+                revision = info["revision"]
         except (OSError, ValueError, TypeError, KeyError):
             pass
-        return None
+        self._records[record] = (key, revision)
+        return revision
 
     def check_update(self, project: Project, runner: Runner) -> UpdateCheck:
         if project.upstream_unavailable:

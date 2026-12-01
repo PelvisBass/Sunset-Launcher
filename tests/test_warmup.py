@@ -109,7 +109,6 @@ class PauseTests(unittest.TestCase):
     """A real process and the child it starts are frozen, continued and stopped together."""
 
     def test_pause_resume_and_cancel_reach_the_whole_tree(self):
-        import subprocess
         import threading
         import time
 

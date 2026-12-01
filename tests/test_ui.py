@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 from sunset_launcher.__main__ import apply_theme
 from sunset_launcher.backend import Library, OperationError, UpdateCheck, recipe_for
 from sunset_launcher.proton import ProtonInstall
-from sunset_launcher.ui import ACTIVITY_PAGE, INSTALL_PAGE, LIBRARY_PAGE, WARMUP_PAGE, Hero, MainWindow
+from sunset_launcher.ui import Hero, MainWindow
 
 
 class DesktopTests(unittest.TestCase):

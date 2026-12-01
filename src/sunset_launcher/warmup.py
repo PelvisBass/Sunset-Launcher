@@ -81,7 +81,7 @@ class WarmupTracker:
 def format_duration(seconds: float | None) -> str:
     if seconds is None:
         return "—"
-    seconds = int(round(seconds))
+    seconds = round(seconds)
     hours, rest = divmod(seconds, 3600)
     minutes, seconds = divmod(rest, 60)
     if hours:
@@ -97,6 +97,8 @@ def format_bytes(size: int | None) -> str:
     value = float(size)
     for unit in ("B", "KB", "MB", "GB"):
         if value < 1024 or unit == "GB":
-            return f"{value:.1f} {unit}" if unit in {"GB"} or value < 10 and unit != "B" else f"{value:.0f} {unit}"
+            # One decimal for gigabytes and for small kilobyte and megabyte values.
+            precise = unit == "GB" or (value < 10 and unit != "B")
+            return f"{value:.1f} {unit}" if precise else f"{value:.0f} {unit}"
         value /= 1024
     return f"{value:.1f} TB"

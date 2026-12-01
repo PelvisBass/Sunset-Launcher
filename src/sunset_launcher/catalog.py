@@ -261,8 +261,6 @@ VICTORY_WARMUP = dict(
     warmup_jobs_arg="--jobs",
     warmup_progress="file",
 )
-# Forks without upstream's warm-up.
-NO_WARMUP = dict(warmup=(), warmup_jobs_arg="", warmup_jobs_env=(), warmup_progress="none", warmup_pipelines=())
 # Cool Fox and its successors translate every shader with `victory shaders` and report a running count.
 FORK_WARMUP = dict(
     warmup=("{artifact}", "shaders", "{game_dir}", "{options}"),
