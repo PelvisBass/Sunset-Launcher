@@ -372,7 +372,10 @@ class DesktopTests(unittest.TestCase):
 
         gone = tuple(replace(project, upstream_unavailable="Gone from GitHub.") if project.key == "cool_fox" else project
                      for project in ui.PROJECTS)
-        with TemporaryDirectory() as directory, patch.object(sys, "platform", "win32"), patch.object(ui, "PROJECTS", gone):
+        import sunset_launcher.catalog as catalog
+
+        with TemporaryDirectory() as directory, patch.object(sys, "platform", "win32"), patch.object(ui, "PROJECTS", gone), \
+                patch.object(catalog, "PROJECTS", gone):
             window = MainWindow(Path(directory), scan_runtime=False, check_updates_on_startup=False)
             try:
                 with patch.object(window.library, "revision", side_effect=lambda project: "a" * 40 if project.key == "cool_fox" else None):

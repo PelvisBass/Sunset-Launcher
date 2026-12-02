@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
 from contextlib import nullcontext
+from dataclasses import replace
 from os.path import expanduser, isdir, isfile
 from pathlib import Path
 
@@ -19,24 +22,27 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from . import RELEASES_URL, __version__, winsetup
+from . import RELEASES_URL, __version__, custom, winsetup
 from .backend import (
     Cancelled, Library, OperationError, Runner, SetupRequired, WarmupProgress, host_environment,
     parse_launch_options, parse_warmup_progress, recipe_for,
 )
-from .catalog import PROJECTS, Project
+from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects
+from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
 from .proton import ProtonInstall, custom_proton, discover_proton, prepared_wine_prefix, proton_supported
 from .sysinfo import available_memory, process_tree_memory
 from .warmup import WarmupTracker, format_bytes, format_duration
 
-LIBRARY_PAGE, INSTALL_PAGE, WARMUP_PAGE, ACTIVITY_PAGE = range(4)
+LIBRARY_PAGE, INSTALL_PAGE, CUSTOM_PAGE, WARMUP_PAGE, ACTIVITY_PAGE = range(5)
 WARMUP_JOBS = (0, 2, 4, 8, 16)
 
 
 def available_projects() -> tuple[Project, ...]:
-    """Projects with a recipe for this operating system, or every project where none has one."""
-    return tuple(project for project in PROJECTS if recipe_for(project) is not None) or PROJECTS
+    """Projects with a recipe for this operating system, or every project where none has one. Custom layers count
+    whether or not their recipe is finished: they are the user's to fix."""
+    projects = all_projects()
+    return tuple(project for project in projects if project.custom or recipe_for(project) is not None) or projects
 
 
 def _version(tag: str) -> tuple[int, ...] | None:
@@ -78,7 +84,7 @@ def _name_list(names, last: str = "and") -> str:
 
 # The warm-up page's note when no installed layer has a warm-up, from the layers that have one here.
 WARMUP_HINT = "Install " + _name_list(
-    (project.name for project in available_projects() if recipe_for(project) is not None and recipe_for(project).warmup),
+    (project.name for project in PROJECTS if recipe_for(project) is not None and recipe_for(project).warmup),
     "or",
 ) + " to warm up shaders."
 
@@ -562,6 +568,8 @@ class Job(QObject):
     # None marks the start of a warm-up, then each parsed progress line follows.
     progress = Signal(str, object)
     warmed = Signal(str, str, str)
+    # A look-up's result: (Detection, findings, revision).
+    detected = Signal(object)
     complete = Signal(str)
 
     def __init__(
@@ -620,7 +628,8 @@ class Job(QObject):
         try:
             logs = self.library.data / "logs"
             read_only = self.action in {"check", "shader_scan"}
-            shader_job = self.action in {"shader_scan", "shader_clear"}
+            # A look-up has no row of its own to show states on until it is saved.
+            shader_job = self.action in {"shader_scan", "shader_clear", "detect"}
             with (nullcontext((None, None)) if read_only else open_run_log(logs)) as (path, log):
                 def output(message: str):
                     if log is not None:
@@ -650,12 +659,21 @@ class Job(QObject):
                         "build": "Building", "update": "Updating", "launch": "Running", "warm": "Warming up",
                         "delete": "Deleting", "check": "Checking",
                         "shader_scan": "Measuring shader cache", "shader_clear": "Clearing shader cache",
+                        "detect": "Looking up",
                     }[self.action]
                     if not shader_job:
                         self.state.emit(project.key, verb)
-                    output(f"\n[{project.name}] {verb}\n")
+                    output(f"\n[{project.name}] {verb}\n" if self.action != "detect" else f"\nLooking up {project.repository}\n")
                     try:
-                        if self.action == "check":
+                        if self.action == "detect":
+                            revision = self.library.fetch_source(project, self.runner)
+                            output("Reading the repository…\n")
+                            source = self.library.source(project)
+                            found = detect(source, project)
+                            findings = custom.review(source)
+                            output(f"Found: {found.kind}.\n")
+                            self.detected.emit((found, findings, revision))
+                        elif self.action == "check":
                             check = self.library.check_update(project, self.runner)
                             output(f"{check.status}. Upstream commit {check.revision}.\n")
                         elif self.action == "warm":
@@ -738,7 +756,7 @@ class Job(QObject):
                 else:
                     result = {
                         "launch": "Launch finished", "delete": "Build removed", "check": "Update check complete",
-                        "warm": "Shader warm-up finished",
+                        "warm": "Shader warm-up finished", "detect": "Look-up finished",
                         "shader_scan": "Shader cache measured", "shader_clear": "Shader cache cleanup complete",
                     }.get(self.action, "Build finished")
         except Cancelled as error:
@@ -758,6 +776,10 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.library = Library(data)
         self.settings = QSettings(str(data / "preferences.ini"), QSettings.Format.IniFormat)
+        saved, custom_problems = custom.load(data)
+        self.custom_layers: dict[str, custom.Saved] = {item.project.key: item for item in saved}
+        CUSTOM_PROJECTS[:] = [item.project for item in saved]
+        self.custom_cards: dict[str, object] = {}
         self.selected = next(
             (project for project in available_projects() if project.key == self.settings.value("project")),
             available_projects()[0],
@@ -779,6 +801,8 @@ class MainWindow(QMainWindow):
         self.warm_key: str | None = None
         self.warm_outcome = ""
         self._last_result = ""
+        # A look-up's result, shown once its job ends.
+        self._detected = None
         self._installing: set[str] = set()
         self.build_tools: tuple[winsetup.BuildTool, ...] = ()
         self.build_tools_card: BuildToolsCard | None = None
@@ -803,6 +827,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         self.pages.addWidget(self._library_page())
         self.pages.addWidget(self._install_page())
+        self.pages.addWidget(self._custom_page())
         self.pages.addWidget(self._warmup_page())
         self.pages.addWidget(self._activity_page())
         self.memory_timer = QTimer(self)
@@ -813,6 +838,8 @@ class MainWindow(QMainWindow):
             prune_run_logs(self.library.data / "logs")
         except OSError as error:
             self._write_log(f"Could not remove older launcher logs: {error}\n")
+        for problem in custom_problems:
+            self._write_log(f"A custom layer could not be read: {problem}\n")
         if scan_runtime:
             self.scan_proton()
         self._select(self.selected)
@@ -863,7 +890,7 @@ class MainWindow(QMainWindow):
         layout.addSpacing(12)
 
         self.nav = QButtonGroup(self)
-        for index, title in enumerate(("Library", "Install", "Warm-up", "Activity")):
+        for index, title in enumerate(("Library", "Install", "Custom", "Warm-up", "Activity")):
             tab = NavButton(title)
             self.nav.addButton(tab, index)
             layout.addWidget(tab)
@@ -942,11 +969,7 @@ class MainWindow(QMainWindow):
             if isinstance(key, str) and key in pending:
                 restored.append(pending.pop(key))
         for project in (*restored, *pending.values()):
-            row = ProjectRow(project)
-            row.clicked.connect(lambda checked=False, item=project: self._select(item))
-            self.selection.addButton(row)
-            self.rows[project.key] = row
-            self.project_list.entries.addWidget(row)
+            self._add_row(project)
         self.project_list.reordered.connect(self._save_project_order)
         grid.addWidget(self.project_list, 5, Qt.AlignmentFlag.AlignTop)
         detail = self._details()
@@ -961,6 +984,22 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.library_grid)
         layout.addStretch()
         return self._scroll(page)
+
+    def _add_row(self, project: Project):
+        row = ProjectRow(project)
+        row.clicked.connect(lambda checked=False, key=project.key: self._select(self._project(key)))
+        self.selection.addButton(row)
+        old = self.rows.get(project.key)
+        self.rows[project.key] = row
+        if old is None:
+            self.project_list.entries.addWidget(row)
+            return
+        # A changed custom layer: its row is made again in the same place.
+        index = self.project_list.entries.indexOf(old)
+        self.project_list.entries.removeWidget(old)
+        self.selection.removeButton(old)
+        old.deleteLater()
+        self.project_list.entries.insertWidget(index, row)
 
     def _details(self) -> QFrame:
         detail = QFrame()
@@ -996,7 +1035,10 @@ class MainWindow(QMainWindow):
         self.preset = button("Preset", quiet=True)
         self.preset.setToolTip("Show the settings this layer launches with. Launch options override them.")
         self.preset.clicked.connect(lambda: self._show_preset(self.selected))
-        for link in (self.repository, setup, self.checkout, self.preset):
+        self.edit_recipe = button("Recipe", quiet=True)
+        self.edit_recipe.setToolTip("Change how this custom layer builds and launches.")
+        self.edit_recipe.clicked.connect(lambda: self._edit_custom(self.selected))
+        for link in (self.repository, setup, self.checkout, self.preset, self.edit_recipe):
             link.setProperty("link", True)
             sources.addWidget(link)
         sources.addStretch()
@@ -1165,6 +1207,232 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.all_installed)
         layout.addStretch()
         return self._scroll(page)
+
+    def _custom_page(self) -> QWidget:
+        page = QWidget()
+        page.setObjectName("installPage")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 23, 24, 23)
+        layout.setSpacing(12)
+        layout.addWidget(label("Custom layers", "sectionTitle"))
+        layout.addWidget(label(
+            "Add a layer from its Git repository on GitHub, Codeberg, GitLab or any other Git host. The launcher reads "
+            "the repository to work out how to build and launch it, and its launch options, F1 menu and launch scripts "
+            "for game settings, then shows what it found for you to check before anything builds. Building runs the "
+            "repository's code, so only add layers from people you trust.",
+            "muted", wrap=True,
+        ))
+        layout.addSpacing(4)
+        entry = QFrame()
+        entry.setObjectName("installCard")
+        fields = QHBoxLayout(entry)
+        fields.setContentsMargins(14, 13, 14, 13)
+        fields.setSpacing(8)
+        self.custom_address = QLineEdit()
+        self.custom_address.setPlaceholderText("https://github.com/owner/layer")
+        self.custom_address.setAccessibleName("Repository address")
+        self.custom_address.returnPressed.connect(self._look_up)
+        self.custom_branch = QLineEdit()
+        self.custom_branch.setPlaceholderText("Branch (optional)")
+        self.custom_branch.setAccessibleName("Branch")
+        self.custom_branch.setFixedWidth(170)
+        self.custom_branch.returnPressed.connect(self._look_up)
+        self.look_up = button("Look up", primary=True)
+        self.look_up.setToolTip("Clone the repository and work out how to build and launch it. Nothing builds yet.")
+        self.look_up.clicked.connect(self._look_up)
+        fields.addWidget(self.custom_address, 1)
+        fields.addWidget(self.custom_branch)
+        fields.addWidget(self.look_up)
+        layout.addWidget(entry)
+        self.custom_list = QVBoxLayout()
+        self.custom_list.setSpacing(12)
+        layout.addLayout(self.custom_list)
+        self.no_custom = label(
+            "No custom layers yet. A layer you add shows here, and in the Library once it builds.", "muted", wrap=True,
+        )
+        layout.addWidget(self.no_custom)
+        for saved in self.custom_layers.values():
+            self._add_custom_card(saved)
+        layout.addStretch()
+        return self._scroll(page)
+
+    def _custom_kind(self, saved: custom.Saved) -> str:
+        recipe = recipe_for(saved.project)
+        runs = "No recipe for this system" if recipe is None else self._runtime_name(saved.project)
+        return " · ".join(filter(None, (saved.kind or "Custom", runs)))
+
+    def _add_custom_card(self, saved: custom.Saved):
+        from .custom_ui import CustomCard
+
+        key = saved.project.key
+        card = self.custom_cards.get(key)
+        if card is not None:
+            card.show_project(saved.project, self._custom_kind(saved))
+            return
+        card = CustomCard(saved.project, self._custom_kind(saved))
+        card.build.clicked.connect(lambda: self._install(self._project(key)))
+        card.edit.clicked.connect(lambda: self._edit_custom(self._project(key)))
+        card.detect.clicked.connect(lambda: self._start((self._project(key),), "detect"))
+        card.repository.clicked.connect(lambda: open_url(QUrl(self._project(key).repository)))
+        card.remove.clicked.connect(lambda: self._remove_custom(key))
+        self.custom_cards[key] = card
+        self.custom_list.addWidget(card)
+
+    def _refresh_custom_cards(self, installed: tuple[Project, ...]):
+        if not hasattr(self, "no_custom"):
+            return
+        self.no_custom.setVisible(not self.custom_cards)
+        built = {project.key for project in installed}
+        for key, card in self.custom_cards.items():
+            state = self.states.get(key, "")
+            has_checkout = (self.library.source(card.project) / ".git").exists()
+            status = state or (
+                "In your library" if key in built else "Downloaded, not built" if has_checkout else "Not downloaded"
+            )
+            card.status.setText(status)
+            card.build.setText("Rebuild" if key in built else "Retry" if state in {"Failed", "Needs setup", "Stopped"} else "Build")
+            card.build.setToolTip(
+                "Compile the checkout again." if key in built else "Clone the repository if needed, then build it."
+                if recipe_for(card.project) is not None else "Edit the layer to give it a recipe for this system."
+            )
+
+    def _look_up(self):
+        address = self.custom_address.text().strip().rstrip("/")
+        branch = self.custom_branch.text().strip()
+        if not re.fullmatch(r"(https?://|ssh://|git://|file://|git@)\S+", address):
+            QMessageBox.warning(
+                self, "Repository address", "Enter the address of a Git repository, such as https://github.com/owner/layer "
+                "or https://codeberg.org/owner/layer.",
+            )
+            return
+        if branch and not re.fullmatch(r"[\w./-]+", branch) or branch.startswith("-"):
+            QMessageBox.warning(self, "Branch", f"{branch} is not a branch name.")
+            return
+        known = next((item for item in CUSTOM_PROJECTS if Library._matches_origin(item.repository, address)), None)
+        if known is not None:
+            if QMessageBox.question(
+                self, "Already added", f"{known.name} is already a custom layer from this address. Look it up again?",
+            ) == QMessageBox.StandardButton.Yes:
+                self._start((known,), "detect")
+            return
+        listed = next((item for item in PROJECTS if item.repository and Library._matches_origin(item.repository, address)), None)
+        if listed is not None and QMessageBox.question(
+            self, "Already on the Install page",
+            f"{listed.name} is on the Install page, with game settings made for it by hand. Add it as a custom layer too?",
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        taken = {item.key for item in all_projects()}
+        base = custom_key(address)
+        key = next(candidate for number in range(1, 1000)
+                   if (candidate := base if number == 1 else f"{base}-{number}") not in taken)
+        project = base_project(address, branch, key)
+        # What an earlier look-up that was not saved left behind.
+        self._remove_tree(self.library.project_dir(project))
+        self._start((project,), "detect")
+
+    @Slot(object)
+    def _job_detected(self, result):
+        self._detected = result
+
+    def _show_detected(self):
+        from .custom_ui import ReviewDialog
+
+        found, findings, revision = self._detected
+        self._detected = None
+        key = found.project.key
+        earlier = self.custom_layers.get(key)
+        project = found.project
+        if earlier is not None:
+            # The user's own name for the layer stays.
+            project = replace(project, name=earlier.project.name)
+        saved = custom.Saved(project, found.kind, tuple(found.found), tuple(found.guesses), revision)
+        dialog = ReviewDialog(self, saved, findings, revision=revision, new=earlier is None,
+                              replaces_edits=earlier is not None and earlier.edited)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            if earlier is None:
+                self._remove_tree(self.library.project_dir(project))
+            return
+        self._store_custom(replace(dialog.saved, edited=dialog.saved.project != project), earlier)
+        if earlier is None:
+            self.custom_address.clear()
+            self.custom_branch.clear()
+        if dialog.build_after:
+            self._install(dialog.saved.project)
+
+    def _edit_custom(self, project: Project):
+        from .custom_ui import ReviewDialog
+
+        earlier = self.custom_layers.get(project.key)
+        if earlier is None:
+            return
+        dialog = ReviewDialog(self, earlier, None, new=False)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self._store_custom(dialog.saved, earlier)
+            if dialog.build_after:
+                self._install(dialog.saved.project)
+
+    def _store_custom(self, saved: custom.Saved, earlier: custom.Saved | None):
+        project = saved.project
+        try:
+            custom.save(self.library.data, saved)
+        except OSError as error:
+            QMessageBox.warning(self, "Not saved", f"{project.name} could not be saved: {error}")
+            return
+        if earlier is not None and earlier.project.branch != project.branch and self.library.source(project).exists():
+            # The checkout is of the other branch: the next build clones the one asked for.
+            self._remove_tree(self.library.source(project))
+            (self.library.project_dir(project) / "build.json").unlink(missing_ok=True)
+            self._write_log(f"{project.name} now builds the {project.branch or 'default'} branch: its checkout was removed.\n")
+        self.custom_layers[project.key] = saved
+        CUSTOM_PROJECTS[:] = [item.project for item in self.custom_layers.values()]
+        self._add_row(project)
+        self._add_custom_card(saved)
+        if self.selected.key == project.key:
+            self._select(project)
+        else:
+            self._refresh()
+
+    def _remove_custom(self, key: str):
+        project = self._project(key)
+        if self.thread is not None or QMessageBox.question(
+            self, f"Remove {project.name}?",
+            f"Remove {project.name}, with its checkout, build, shader cache and Proton prefix in the launcher's data "
+            "folder? Its address can be added again later.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            self._remove_tree(self.library.project_dir(project))
+            custom.remove(self.library.data, key)
+        except OSError as error:
+            QMessageBox.warning(self, "Not removed", f"{project.name} could not be removed completely: {error}")
+            return
+        self.custom_layers.pop(key, None)
+        CUSTOM_PROJECTS[:] = [item.project for item in self.custom_layers.values()]
+        self.states.pop(key, None)
+        self.update_checks.pop(key, None)
+        for widgets in (self.custom_cards, self.rows):
+            widget = widgets.pop(key, None)
+            if widget is not None:
+                if isinstance(widget, ProjectRow):
+                    self.selection.removeButton(widget)
+                widget.setParent(None)
+                widget.deleteLater()
+        self._save_project_order()
+        if self.selected.key == key:
+            self._select(available_projects()[0])
+        else:
+            self._refresh()
+
+    @staticmethod
+    def _remove_tree(path: Path):
+        """Remove a folder of the launcher's own, Git's read-only files included."""
+        def retry(function, name, *_):
+            os.chmod(name, stat.S_IWRITE)
+            function(name)
+
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, **({"onexc": retry} if sys.version_info >= (3, 12) else {"onerror": retry}))
 
     def _warmup_page(self) -> QWidget:
         page = QWidget()
@@ -1356,6 +1624,7 @@ class MainWindow(QMainWindow):
         self.repository.setEnabled(bool(project.repository) and not project.upstream_unavailable)
         self.repository.setToolTip(project.upstream_unavailable or _no_repository(project))
         self.preset.setVisible(recipe is not None and bool(recipe.launch_env or recipe.choices))
+        self.edit_recipe.setVisible(project.custom)
         self._restore_proton()
         modes = recipe.console_modes if recipe is not None else ()
         self.console_mode_box.setVisible(bool(modes))
@@ -1469,6 +1738,7 @@ class MainWindow(QMainWindow):
         self.empty_library.setVisible(not installed)
         self.library_grid.setVisible(bool(installed))
         self._refresh_install_cards(installed)
+        self._refresh_custom_cards(installed)
         self._refresh_warmup_layers(installed)
         self.nav.button(LIBRARY_PAGE).set_badge(str(len(installed)) if installed else "")
         waiting = sum(not card.isHidden() for card in self.install_cards.values())
@@ -1861,6 +2131,12 @@ class MainWindow(QMainWindow):
         for card in self.install_cards.values():
             unavailable = card.project.upstream_unavailable and not (self.library.source(card.project) / ".git").exists()
             card.install.setEnabled(can_start_job and recipe_for(card.project) is not None and not unavailable)
+        if hasattr(self, "look_up"):
+            self.look_up.setEnabled(can_start_job)
+        for card in self.custom_cards.values():
+            card.build.setEnabled(can_start_job and recipe_for(card.project) is not None)
+            for widget in (card.detect, card.remove, card.edit):
+                widget.setEnabled(self.thread is None)
         if hasattr(self, "warm_button"):
             layer = self.warm_layer.currentData()
             layer_recipe = recipe_for(layer) if layer is not None else None
@@ -2232,12 +2508,13 @@ class MainWindow(QMainWindow):
                 self.update_checks.pop(project.key, None)
             if shader_job or action == "launch":
                 self.shader_sizes.pop(project.key, None)
-            if not shader_job and not startup:
+            if not shader_job and not startup and action != "detect":
                 self.states[project.key] = "Queued"
         if job.install_tools:
             self._show_page(ACTIVITY_PAGE)
         self._set_summary(
-            "Installing build tools…" if job.install_tools else "Job queued" if not startup else "Measuring shader caches…" if shader_job else "Checking for updates…"
+            "Installing build tools…" if job.install_tools else "Looking up the repository…" if action == "detect"
+            else "Job queued" if not startup else "Measuring shader caches…" if shader_job else "Checking for updates…"
         )
         self.stop.setEnabled(True)
 
@@ -2252,6 +2529,7 @@ class MainWindow(QMainWindow):
         self.worker.shader_usage.connect(self._job_shader_usage)
         self.worker.progress.connect(self._job_progress)
         self.worker.warmed.connect(self._job_warmed)
+        self.worker.detected.connect(self._job_detected)
         self.worker.complete.connect(self._job_complete)
         self.worker.complete.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
@@ -2296,7 +2574,7 @@ class MainWindow(QMainWindow):
     def _job_state(self, key: str, state: str):
         self.states[key] = state
         if state in {"Building", "Updating", "Running", "Deleting", "Checking", "Warming up"}:
-            name = next(project.name for project in PROJECTS if project.key == key)
+            name = next((project.name for project in all_projects() if project.key == key), key)
             self._set_summary(f"{state} {name}")
         self._refresh()
 
@@ -2341,6 +2619,8 @@ class MainWindow(QMainWindow):
             self._close_after_startup_check = False
             self.close()
             return
+        if self._detected is not None:
+            QTimer.singleShot(0, self, self._show_detected)
         job, self._job_after_startup_check = self._job_after_startup_check, None
         if job is not None:
             self._begin_job(job)
@@ -2357,7 +2637,7 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _project(key: str) -> Project:
-        return next(project for project in PROJECTS if project.key == key)
+        return next(project for project in all_projects() if project.key == key)
 
     def _stop(self):
         if self.warm_tracker.paused:

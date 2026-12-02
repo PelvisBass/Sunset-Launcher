@@ -757,7 +757,8 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
     scripts = launch_scripts(root, lambda name: name.startswith(prefix) if prefix else name in read_names)
     if preset := _preset_choice(scripts, root):
         choices.insert(0, preset)
-        found.append(f"{len(scripts)} launch script presets: " + ", ".join(script.path.name for script in scripts))
+        found.append(("Launch script presets: " if len(scripts) > 1 else "Launch script preset: ")
+                     + ", ".join(script.path.name for script in scripts))
 
     def has(name: str) -> bool:
         return bool(prefix) and f'"{prefix}{name}"' in joined
