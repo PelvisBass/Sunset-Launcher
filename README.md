@@ -41,11 +41,14 @@ Keep the extracted folder together, including `_internal`. The Windows build is 
 | Whiplash NVIDIA (from the official zip) | ✅ Proton (experimental) | ✅ Native, for NVIDIA GeForce cards |
 | Whiplash AMD (from the official zip) | ✅ Proton (experimental) | ✅ Native, for AMD Radeon RDNA 2 or newer |
 
+Any other layer can be added from its repository's address on the **Custom** tab (see below).
+
 Whiplash has no public repository: select **Install** on either Whiplash layer and choose the folder you extracted the official zip to. Cool Fox builds from a mirror of its offline original. Victory itself and the forks whose repositories were taken down (victory-fork, DexNom Runtime, Scarlett 3070) are no longer listed; their folders stay in the data folder until you remove them. Whether a particular title runs depends on the upstream project, the build and your hardware.
 
 ## ✨ Features
 
 - **Install tab:** pick a layer and select **Install** to clone and build it. Your library lists only the layers you've installed.
+- **Custom tab:** paste a layer's Git address (GitHub, Codeberg, GitLab or any other host). The launcher clones it, works out how to build and launch it, and turns its command-line options, in-game F1 menu and launch scripts into game settings. You check and edit the recipe before anything builds.
 - **Build tools on Windows:** the launcher checks for Git, Rust and the Visual Studio C++ Build Tools, and installs whichever are missing with winget when you install a layer.
 - **Game settings:** every setting a layer's own launcher, script or in-game menu offers is a picker in the launcher, slow and experimental ones included. For the VIctory-NVIDIA forks that is every `play` option, every `PLAY.cmd` question and every row of the in-game F1 menu, with the menu's own labels and help. They fold away to one line that says what you changed.
 - **Run-time files fetched for you:** Microsoft's D3DCompiler for the Victory forks under Proton (so Series S draws), NVIDIA's DLSS files for the NVIDIA forks, and AMD's FidelityFX files for RAZDA4A ENGINE, after you agree. Only the needed files are taken from each vendor's archive or repository, and each is checked against a pinned SHA-256.
@@ -93,6 +96,15 @@ Whiplash has no public repository: select **Install** on either Whiplash layer a
 - **TuxBox:** selects its own Proton through umu, and **Game settings** has its `run` switches. Some titles need its built providers staged first. See the [Lanes example](https://github.com/brcly/TuxBox/blob/main/examples/lanes/README.md#build-and-play).
 - **Microsoft's D3DCompiler on Linux:** Wine's own shader compiler can't build some of the title's shaders, which shows in Series S mode. For the Victory forks, the launcher fetches Microsoft's redistributable `d3dcompiler_47.dll` (about 5 MB, from the Windows SDK package on NuGet), puts it beside `victory.exe` and adds `d3dcompiler_47=n,b` to `WINEDLLOVERRIDES`. A copy you already put there is left alone, and your own `WINEDLLOVERRIDES` entries are added after the launcher's.
 
+**Custom layers**
+
+- **Look up** clones the repository into the data folder and reads it without running anything. It recognises Cargo, CMake, Meson, Make, .NET, Python launchers, build scripts and programs that come built.
+- **Rust layers:** the launcher reads the program's command line (clap, or a hand-parsed one), picks the command that starts a title (`play`, `run` and the like) and offers its switches with fixed values as game settings. It also detects the console choice, `--set`-style settings, the shader warm-up (`shaders`, `warm`, `translate --cache`) and the Windows target from `rust-toolchain.toml`.
+- **VIctory-style layers:** every row of the in-game F1 menu becomes a game setting, written into the menu's settings file before each start, as for the built-in forks. The layer's settings prefix (`VICTORY_`, `DARNER_` or a new one), its cache and data folders, and NVIDIA's DLSS and AMD's FidelityFX files are detected too.
+- **Launch scripts:** each `.cmd`, `.bat`, `.ps1` or `.sh` that sets the layer's switches becomes a preset under **Launch script**.
+- **Before you build:** the review window lists what was found and what was guessed, plus what the repository runs or downloads while it builds, programs it comes with and other repositories it pulls in. It also flags common signs of malware (encoded PowerShell, `curl | sh`, Defender changes, autostart entries, browser or wallet data). These are quick text checks, not a security review: building runs the repository's code, so only add layers from people you trust. A warning has to be acknowledged before **Save and build**.
+- **Editing:** every field of the recipe can be changed: build tools, build steps, the program (a pattern such as `build/**/layer.exe` works), the launch and warm-up commands, the settings prefix and the branch. **Edit everything as JSON…** opens the whole layer, game settings included. **Look up again** reads the repository afresh. Custom layers are saved in `custom/` in the data folder.
+
 **Launching and warming up**
 
 - **Launch argument placement:**
@@ -111,7 +123,7 @@ Whiplash has no public repository: select **Install** on either Whiplash layer a
 
 - **Windows without winget:** on older Windows 10 builds without App Installer, the **Build tools** card opens each tool's download page instead. Install them, then select **Check again**.
 - **Build tools in the data folder:** on Linux, tools placed under `build-tools/` in the data folder are picked up. These include Cargo and Rustup, MinGW-w64, DXC and the cargo-xwin SDK cache.
-- **Delete build…** removes only recorded build outputs and moves the layer back to **Install**. Checkouts, caches, saves, game files and prefixes stay.
+- **Delete build…** removes only recorded build outputs and moves the layer back to **Install** (or leaves it on **Custom**). Checkouts, caches, saves, game files and prefixes stay.
 - **Open data folder** holds the checkouts, preferences and logs.
 
 </details>

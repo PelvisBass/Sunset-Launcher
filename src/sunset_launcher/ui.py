@@ -1055,7 +1055,7 @@ class MainWindow(QMainWindow):
         self.build.clicked.connect(lambda: self._start((self.selected,), "build"))
         self.delete = button("Delete build…", quiet=True)
         self.delete.setProperty("danger", True)
-        self.delete.setToolTip("Remove the recorded build outputs. The layer moves back to Install.")
+        self.delete.setToolTip("Remove the recorded build outputs. The layer moves back to Install, or stays on Custom.")
         self.delete.clicked.connect(self._confirm_delete)
         builds.addWidget(self.update)
         builds.addWidget(self.build)
