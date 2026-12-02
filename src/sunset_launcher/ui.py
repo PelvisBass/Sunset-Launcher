@@ -568,7 +568,7 @@ class Job(QObject):
         self, library: Library, projects: tuple[Project, ...], action: str,
         game: str, proton: ProtonInstall | None, prepared_prefix: Path | None, launch_options: str = "",
         *, console_mode: str | None = None, warm_jobs: int | None = None, warm_first: bool = False,
-        install_tools: bool = False, dlss: bool = False, choices: dict[str, str] | None = None,
+        install_tools: bool = False, dlss: bool = False, amd: bool = False, choices: dict[str, str] | None = None,
         warm_pipelines: bool = False, bundle_folder: Path | None = None,
     ):
         super().__init__()
@@ -584,6 +584,7 @@ class Job(QObject):
         self.warm_first = warm_first
         self.install_tools = install_tools
         self.dlss = dlss
+        self.amd = amd
         self.choices = choices
         self.warm_pipelines = warm_pipelines
         # The extracted zip a bundle project's files are imported from before it builds.
@@ -683,7 +684,7 @@ class Job(QObject):
                                 self.library.import_bundle(project, self.bundle_folder, self.runner)
                             revision = self.library.build(project, self.action == "update", self.runner)
                             output(f"Built revision {revision}.\n")
-                            self.library.fetch_layer_files(project, self.runner, dlss=self.dlss)
+                            self.library.fetch_layer_files(project, self.runner, dlss=self.dlss, amd=self.amd)
                     except Cancelled:
                         if not shader_job and self.action != "check":
                             self.state.emit(project.key, "Stopped")
@@ -1632,6 +1633,31 @@ class MainWindow(QMainWindow):
             self.settings.setValue("downloads/nvidiaStreamline", True)
         return agreed
 
+    def _agree_to_amd_files(self, projects: tuple[Project, ...]) -> bool:
+        """Whether this build may fetch AMD's FidelityFX files: asked once, then remembered when the answer is yes."""
+        if not any(self.library.needs_amd_files(project) for project in projects):
+            return False
+        if self.settings.value("downloads/amdFidelityFX", False, type=bool):
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("FidelityFX files")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("Download AMD's FidelityFX files?")
+        box.setInformativeText(
+            "FSR upscaling and FSR 3 frame generation need AMD's FidelityFX SDK 2.4.0: 3 signed DLLs, about 83 MB, "
+            "from AMD's own GitHub repository. They are AMD's files under AMD's MIT license, which is saved beside "
+            "them, and each is checked against the copy the launcher was tested with.\n\n"
+            "Without them, turn the PC upscaler off in Game settings: the game then runs with its own upscaling."
+        )
+        download = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(download)
+        box.exec()
+        agreed = box.clickedButton() is download
+        if agreed:
+            self.settings.setValue("downloads/amdFidelityFX", True)
+        return agreed
+
     def _confirm_build_tools(self, lead: str) -> bool:
         """Ask before installing anything. Returns whether to go ahead with winget."""
         needed = winsetup.missing(self.build_tools)
@@ -2178,13 +2204,14 @@ class MainWindow(QMainWindow):
                 return
         uses_layer = action in {"launch", "warm"}
         dlss = action in {"build", "update"} and self._agree_to_dlss_files(projects)
+        amd = action in {"build", "update"} and self._agree_to_amd_files(projects)
         jobs = self.warm_jobs.currentData() or None
         job = Job(
             self.library, projects, action, game, self._chosen_proton(), self._prepared_prefix(), options,
             console_mode=self.console_mode.currentData() if uses_layer else None,
             warm_jobs=jobs if uses_layer else None,
             warm_first=action == "launch" and self.warm_before_launch.isChecked() and self._needs_warmup(projects[0], game),
-            install_tools=install_tools, dlss=dlss,
+            install_tools=install_tools, dlss=dlss, amd=amd,
             choices=self._layer_choices(projects[0]) if uses_layer else None,
             # Only a warm-up started here makes pipelines: a launch should not wait for all of them first.
             warm_pipelines=action == "warm" and self.warm_pipelines.isChecked(),

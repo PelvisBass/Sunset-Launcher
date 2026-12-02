@@ -235,7 +235,7 @@ READY = tuple(BuildTool(tool.key, tool.name, tool.size, True, "Installed") for t
 
 class BuildCheckTests(unittest.TestCase):
     def test_a_windows_build_without_msvc_needs_setup_before_cloning(self):
-        project = next(item for item in PROJECTS if item.key == "victory")
+        project = next(item for item in PROJECTS if item.key == "cool_fox")
         with (
             TemporaryDirectory() as directory,
             patch.object(sys, "platform", "win32"),
@@ -280,7 +280,7 @@ class PageTests(unittest.TestCase):
             self.assertIsNone(window.build_tools_card)
 
     def test_installing_a_layer_sets_up_missing_tools_first(self):
-        project = next(item for item in PROJECTS if item.key == "victory")
+        project = next(item for item in PROJECTS if item.key == "cool_fox")
         tools = {"value": MISSING}
         events = []
 
@@ -312,7 +312,7 @@ class PageTests(unittest.TestCase):
             # Declining installs nothing and builds nothing.
             with patch.object(MainWindow, "_confirm_build_tools", return_value=False) as confirm:
                 window.install_cards[project.key].install.click()
-            self.assertIn("Victory needs build tools", confirm.call_args.args[0])
+            self.assertIn("Cool Fox needs build tools", confirm.call_args.args[0])
             self.assertIsNone(window.thread)
             self.assertEqual(events, [])
 
@@ -321,12 +321,12 @@ class PageTests(unittest.TestCase):
             self.assertEqual(window.pages.currentIndex(), ACTIVITY_PAGE)
             self.wait_for(lambda: window.thread is None and len(events) == 2)
             self.app.processEvents()
-            self.assertEqual(events, ["tools", ("build", "victory")])
+            self.assertEqual(events, ["tools", ("build", "cool_fox")])
             self.assertEqual(card.status.text(), "Ready")
             self.assertTrue(card.install.isHidden())
 
     def test_failed_tool_setup_skips_the_build(self):
-        project = next(item for item in PROJECTS if item.key == "victory")
+        project = next(item for item in PROJECTS if item.key == "cool_fox")
         events = []
 
         def install(runner):

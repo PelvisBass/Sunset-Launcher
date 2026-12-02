@@ -233,7 +233,7 @@ class PageTests(unittest.TestCase):
 
     @patch.object(sys, "platform", "linux")  # The full catalog, including Linux-only TuxBox
     def test_install_moves_a_built_layer_into_the_library(self):
-        project = next(item for item in PROJECTS if item.key == "victory")
+        project = next(item for item in PROJECTS if item.key == "cool_fox")
         installed: dict[str, str] = {}
 
         def build(library, item, update, runner):
@@ -265,7 +265,7 @@ class PageTests(unittest.TestCase):
             self.assertTrue(window.empty_library.isHidden())
             self.assertEqual(window.selected, project)
             # Victory needs no DLSS files, so nothing was asked and only its own files are fetched.
-            self.assertEqual(fetch.call_args.kwargs, {"dlss": False})
+            self.assertEqual(fetch.call_args.kwargs, {"dlss": False, "amd": False})
             self.assertIn("installed", window.summary.text())
             self.assertEqual(window.nav.button(LIBRARY_PAGE).badge.text(), "1")
             self.assertEqual(window.nav.button(INSTALL_PAGE).badge.text(), str(len(available) - 1))

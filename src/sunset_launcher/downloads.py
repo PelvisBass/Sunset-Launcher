@@ -1,7 +1,8 @@
-"""Files a layer needs at run time, taken out of their vendors' own archives.
+"""Files a layer needs at run time, taken out of their vendors' own archives or repositories.
 
 Only the files are fetched, with HTTP range requests, not the whole archive: NVIDIA's Streamline SDK is 276 MB
-for 70 MB of DLLs. Every file has a pinned SHA-256 and lands under a `.part` name until it matches.
+for 70 MB of DLLs. A vendor that publishes the files in its repository and no archive has each fetched on its own.
+Every file has a pinned SHA-256 and lands under a `.part` name until it matches.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import os
 import shutil
 import ssl
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import Callable
@@ -36,6 +38,8 @@ class Archive:
     folder: str
     size_text: str
     members: tuple[Member, ...]
+    # The members are files under `url` itself (a repository's raw files), not inside a zip archive there.
+    direct: bool = False
 
     def required(self) -> tuple[Member, ...]:
         return tuple(member for member in self.members if member.sha256)
@@ -98,6 +102,25 @@ STREAMLINE_RR = Archive(
         Member("bin/x64/nvngx_dlssd.dll", "nvngx_dlssd.dll",
                "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee"),
     ),
+)
+
+# AMD's signed FidelityFX DLLs (FSR upscaling and FSR 3 frame generation) from the FidelityFX SDK v2.4.0 repository,
+# which publishes them as files and no archive. The same files RAZDA4A ENGINE ships beside its prebuilt runtime.
+FIDELITYFX = Archive(
+    label="AMD FidelityFX SDK 2.4.0",
+    url="https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX",
+    folder="fidelityfx-2.4.0",
+    size_text="about 83 MB",
+    members=(
+        Member("signedbin/amd_fidelityfx_loader_dx12.dll", "amd_fidelityfx_loader_dx12.dll",
+               "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb"),
+        Member("signedbin/amd_fidelityfx_upscaler_dx12.dll", "amd_fidelityfx_upscaler_dx12.dll",
+               "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace"),
+        Member("signedbin/amd_fidelityfx_framegeneration_dx12.dll", "amd_fidelityfx_framegeneration_dx12.dll",
+               "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"),
+        Member("docs/license.md", "license.md", None),
+    ),
+    direct=True,
 )
 
 # Where Linux distributions keep their certificate bundle. A bundled OpenSSL looks where its build system kept it.
@@ -180,6 +203,18 @@ def fetch(archive: Archive, root: Path, output: Callable[[str], None], *, timeou
     missing = [member for member in archive.members if not (target / member.name).is_file()]
     output(f"Downloading {archive.label} ({archive.size_text}) from {archive.url.split('/')[2]}…\n")
     target.mkdir(parents=True, exist_ok=True)
+    if archive.direct:
+        for member in missing:
+            request = urllib.request.Request(f"{archive.url}/{member.path}", headers={"User-Agent": USER_AGENT})
+            try:
+                with urllib.request.urlopen(request, timeout=timeout, context=ssl_context()) as source:
+                    size = _save(source, target, member, check)
+            except urllib.error.HTTPError as error:
+                if member.sha256 is None:
+                    continue
+                raise OSError(f"{member.path}: HTTP {error.code}") from error
+            output(f"  {member.name}  {size / 2**20:.1f} MB\n")
+        return target
     try:
         zip_file = zipfile.ZipFile(io.BufferedReader(RemoteFile(archive.url, timeout=timeout, check=check), 8 << 20))
     except zipfile.BadZipFile as error:
@@ -192,19 +227,27 @@ def fetch(archive: Archive, root: Path, output: Callable[[str], None], *, timeou
             if member.sha256 is None:
                 continue
             raise OSError(f"{member.path} is not in {archive.url}.") from None
-        part = target / f"{member.name}.part"
-        digest = hashlib.sha256()
-        with zip_file.open(info) as source, part.open("wb") as destination:
-            while block := source.read(1 << 20):
-                check()
-                digest.update(block)
-                destination.write(block)
-        if member.sha256 and digest.hexdigest() != member.sha256:
-            part.unlink(missing_ok=True)
-            raise OSError(f"{member.name} did not match its expected SHA-256. Nothing was kept.")
-        part.replace(target / member.name)
+        with zip_file.open(info) as source:
+            _save(source, target, member, check)
         output(f"  {member.name}  {info.file_size / 2**20:.1f} MB\n")
     return target
+
+
+def _save(source, target: Path, member: Member, check: Callable[[], None]) -> int:
+    """Write a member under a `.part` name, and keep it only when it matches its SHA-256. Returns its size."""
+    part = target / f"{member.name}.part"
+    digest, size = hashlib.sha256(), 0
+    with part.open("wb") as destination:
+        while block := source.read(1 << 20):
+            check()
+            digest.update(block)
+            destination.write(block)
+            size += len(block)
+    if member.sha256 and digest.hexdigest() != member.sha256:
+        part.unlink(missing_ok=True)
+        raise OSError(f"{member.name} did not match its expected SHA-256. Nothing was kept.")
+    part.replace(target / member.name)
+    return size
 
 
 def place(archive: Archive, root: Path, name: str, beside: Path) -> bool:

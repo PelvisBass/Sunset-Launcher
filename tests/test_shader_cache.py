@@ -28,7 +28,7 @@ class ShaderCacheTests(unittest.TestCase):
         return path
 
     def test_victory_family_removes_only_recognized_cache_files(self):
-        project = self.projects["victory"]
+        project = self.projects["cool_fox"]
         cache = self.library.project_dir(project) / "runtime/cache"
         removed = [
             self.write(cache / "shaders/ab" / ("c" * 62), b"VSH1"),
@@ -41,7 +41,7 @@ class ShaderCacheTests(unittest.TestCase):
             self.write(cache / "shaders/notes.txt"),
             self.write(cache / "shaders/ad" / ("c" * 62), b"not a shader"),
             self.write(self.library.project_dir(project) / "runtime/data/save.bin"),
-            self.write(self.library.project_dir(self.projects["victory"]) / "runtime/cache/shaders/ab" / ("f" * 62)),
+            self.write(self.library.project_dir(self.projects["cool_fox"]) / "runtime/cache/shaders/ab" / ("f" * 62)),
             self.write(self.library.source(project) / "vkd3d-proton.cache.write", b"user file"),
         ]
         # The layer's own GPU driver cache counts too, and goes with a clear.

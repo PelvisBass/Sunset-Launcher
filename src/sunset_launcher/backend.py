@@ -576,6 +576,24 @@ class Library:
             return
         raise OperationError(f"The checkout's origin differs from the catalog: {origin}")
 
+    def _moved(self, project: Project, origin: str) -> bool:
+        """The checkout still points at one of the project's earlier upstream addresses."""
+        return not self._matches_origin(origin, project.repository) and any(
+            self._matches_origin(origin, previous) for previous in project.previous_repositories
+        )
+
+    @staticmethod
+    def _follow_new_upstream(git: Callable[..., str], runner: Runner) -> None:
+        """Put the checkout on the new upstream's default branch: a moved project may start a new history, which a
+        fast-forward cannot reach. The tracked files are clean (checked before); untracked ones, build output among
+        them, stay; the old commits stay in the reflog."""
+        git("remote", "set-head", "origin", "--auto")
+        remote_head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", capture=True).strip()
+        branch = remote_head.split("/", 1)[1]
+        runner.output(f"Switching the checkout to {remote_head}…\n")
+        git("checkout", "-B", branch, remote_head)
+        git("branch", f"--set-upstream-to={remote_head}", branch)
+
     @staticmethod
     def _matches_origin(origin: str, repository: str) -> bool:
         return origin.rstrip("/").removesuffix(".git").casefold() == repository.rstrip("/").removesuffix(".git").casefold()
@@ -734,12 +752,18 @@ class Library:
                 staged = Path(folder) / "source"
                 # Rust build trees can exceed the legacy 260-character Windows path limit.
                 long_paths = ("-c", "core.longpaths=true") if os.name == "nt" else ()
-                runner.run(("git", "clone", *long_paths, "--", project.repository, str(staged)), source.parent, env=env)
+                branch = ("--branch", project.branch) if project.branch else ()
+                runner.run(("git", "clone", *long_paths, *branch, "--", project.repository, str(staged)), source.parent, env=env)
                 runner.check_cancelled()
                 staged.rename(source)
         elif not (source / ".git").exists():
             raise OperationError(f"The source folder is not a Git checkout: {source}")
 
+        # A checkout of an earlier upstream address moves to the new one on any build: a layer that was renamed there
+        # (new artifact, new history) would otherwise build its old sources under the new recipe.
+        moved = (not cloned and bool(project.previous_repositories)
+                 and self._moved(project, git("config", "--get", "remote.origin.url", capture=True)))
+        update = update or moved
         if update and not cloned:
             self._check_origin(project, git("config", "--get", "remote.origin.url", capture=True), git, runner)
             changed = git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked", capture=True)
@@ -751,8 +775,11 @@ class Library:
         record = self._record_path(project)
         if update and not cloned:
             record.unlink(missing_ok=True)
-            runner.output("Fast-forwarding the checkout…\n")
-            git("merge", "--ff-only", "@{upstream}")
+            if moved:
+                self._follow_new_upstream(git, runner)
+            else:
+                runner.output("Fast-forwarding the checkout…\n")
+                git("merge", "--ff-only", "@{upstream}")
         if recipe.rust_target:
             rustc = env.get("RUSTC", "rustc")
             target_output = runner.run(
@@ -892,15 +919,16 @@ class Library:
             extra_args = [*(arg for option in picked for arg in option.args), *extra_args]
         if (settings_as_args and recipe.settings_arg) or recipe.settings_words:
             # The user's entries come after the layer's, so they win.
-            moved = [(key, value) for key, value in (*launch_env, *option_env.items()) if key.startswith("VICTORY_")]
+            prefix = recipe.setting_prefix
+            moved = [(key, value) for key, value in (*launch_env, *option_env.items()) if key.startswith(prefix)]
             flag = () if recipe.settings_words else (recipe.settings_arg,)
             setting_args = [part for key, value in moved for part in (*flag, f"{key}={value}")]
             if extra_args is None:
                 option_args = [*setting_args, *option_args]
             else:
                 extra_args = [*setting_args, *extra_args]
-            launch_env = tuple((key, value) for key, value in launch_env if not key.startswith("VICTORY_"))
-            option_env = {key: value for key, value in option_env.items() if not key.startswith("VICTORY_")}
+            launch_env = tuple((key, value) for key, value in launch_env if not key.startswith(prefix))
+            option_env = {key: value for key, value in option_env.items() if not key.startswith(prefix)}
         values = self._values(project, recipe)
         values["game"] = proton_game_path(game) if recipe.runtime == "proton" else str(game)
         folder = game if game.is_dir() else game.parent
@@ -985,7 +1013,9 @@ class Library:
             # NVIDIA's files were agreed to and fetched; a build from before Ray Reconstruction lacks its two.
             if recipe.ray_reconstruction and downloads.ready(downloads.STREAMLINE_RR, root) is None:
                 self._fetch(downloads.STREAMLINE_RR, runner, timeout=120)
-            extra_env["VICTORY_STREAMLINE_DIR"] = proton_game_path(sdk) if recipe.runtime == "proton" else str(sdk)
+            extra_env[f"{recipe.setting_prefix}STREAMLINE_DIR"] = proton_game_path(sdk) if recipe.runtime == "proton" else str(sdk)
+        if recipe.fidelityfx and (amd := downloads.ready(downloads.FIDELITYFX, root)) is not None:
+            extra_env[f"{recipe.setting_prefix}FIDELITYFX_DIR"] = proton_game_path(amd) if recipe.runtime == "proton" else str(amd)
         return extra_env
 
     def _fetch(self, archive: downloads.Archive, runner: Runner, *, timeout: float = 60) -> bool:
@@ -1007,7 +1037,11 @@ class Library:
         return downloads.ready(downloads.STREAMLINE, root) is None or (
             recipe.ray_reconstruction and downloads.ready(downloads.STREAMLINE_RR, root) is None)
 
-    def fetch_layer_files(self, project: Project, runner: Runner, *, dlss: bool = False) -> None:
+    def needs_amd_files(self, project: Project) -> bool:
+        recipe = recipe_for(project)
+        return recipe is not None and recipe.fidelityfx and downloads.ready(downloads.FIDELITYFX, self.downloads_root()) is None
+
+    def fetch_layer_files(self, project: Project, runner: Runner, *, dlss: bool = False, amd: bool = False) -> None:
         """After a build: fetch what the layer loads at run time. A failure leaves the build as it is."""
         recipe = recipe_for(project)
         if recipe is None:
@@ -1018,6 +1052,8 @@ class Library:
         if recipe.streamline and dlss and self._fetch(downloads.STREAMLINE, runner, timeout=120) \
                 and recipe.ray_reconstruction:
             self._fetch(downloads.STREAMLINE_RR, runner, timeout=120)
+        if recipe.fidelityfx and amd:
+            self._fetch(downloads.FIDELITYFX, runner, timeout=120)
 
     def menu_file(self, project: Project, recipe: Recipe) -> Path | None:
         """Where the layer's in-game menu saves its settings: inside the Proton prefix, or on Windows itself."""
@@ -1051,15 +1087,15 @@ class Library:
             # newline="": the file keeps its own line endings (\r\n from the game's menu).
             with path.open(encoding="utf-8", errors="replace", newline="") as file:
                 lines = file.read().splitlines(keepends=True)
-        elif not picked or not path.parent.parent.is_dir():
-            # No menu file yet, and (under Proton) no prefix to write one into: the settings go to the layer.
+        elif not picked or not path.parent.is_dir():
+            # No menu file and no folder of the layer's yet (it makes its folder at its first start, and a renamed
+            # layer moves its old one there): the settings go to the layer this time.
             return frozenset()
         kept = [line for line in lines if line.split("=", 1)[0].strip() not in recipe.menu_keys]
         if kept and not kept[-1].endswith(("\n", "\r")):
             kept[-1] += "\r\n"
         written = [f"{key}={value}\r\n" for key, value in picked.items()]
         if kept != lines or written:
-            path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("w", encoding="utf-8", newline="") as file:
                 file.write("".join(kept + written))
         if removed := len(lines) - len(kept):

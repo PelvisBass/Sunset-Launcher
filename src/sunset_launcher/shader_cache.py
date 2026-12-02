@@ -58,10 +58,12 @@ def configure_shader_cache(recipe: Recipe, project_dir: Path, environment: dict[
     cache = project_dir / "runtime/cache"
     if recipe.shader_cache == "xcl":
         variable, cache = "XCL_DXIL_CACHE", cache / "dxil"
-    elif recipe.shader_cache == "victory":
-        if environment.get("VICTORY_CONFIG") or (project_dir / "source/victory.toml").is_file():
+    elif recipe.shader_cache in ("victory", "darner"):
+        # Darner is VIctory-NVIDIA renamed: the same cache under its own names.
+        name = recipe.shader_cache
+        if environment.get(f"{name.upper()}_CONFIG") or (project_dir / f"source/{name}.toml").is_file():
             return
-        variable = "VICTORY_CACHE_DIR"
+        variable = f"{name.upper()}_CACHE_DIR"
     elif recipe.shader_cache == "tuxbox" and recipe.runtime == "managed":
         variable, cache = "VKD3D_SHADER_CACHE_PATH", cache / "vkd3d"
         if variable not in environment:
@@ -101,11 +103,11 @@ def _locations(project_dir: Path, recipe: Recipe) -> Iterator[tuple[Path, re.Pat
             for root in wine_data:
                 for folder in ("xcl", "XCL"):
                     yield root / folder / "dxil", XCL_FILES
-    elif recipe.shader_cache == "victory":
+    elif recipe.shader_cache in ("victory", "darner"):
         yield runtime_cache, VICTORY_FILES
         if recipe.runtime == "proton":
             for root in wine_data:
-                yield root / "victory/cache", VICTORY_FILES
+                yield root / f"{recipe.shader_cache}/cache", VICTORY_FILES
     elif recipe.shader_cache == "tuxbox":
         if recipe.runtime == "managed":
             yield runtime_cache / "vkd3d", VKD3D_FILES

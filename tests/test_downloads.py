@@ -114,6 +114,22 @@ class FetchTests(unittest.TestCase):
             downloads.fetch(self.archive(server.url, "0" * 64), self.root, self.output.append)
         self.assertEqual(list((self.root / "test-sdk").glob("layer.dll*")), [])
 
+    def test_a_vendor_repositorys_files_are_fetched_one_by_one_and_checked(self):
+        # AMD publishes FidelityFX as files in its repository, with no archive: each is fetched whole.
+        server = Server(self.dll)
+        self.addCleanup(server.close)
+        base = server.url.rsplit("/", 1)[0]
+        archive = Archive("Test DLLs", base, "test-dlls", "about 3 MB", (
+            Member("signedbin/layer.dll", "layer.dll", hashlib.sha256(self.dll).hexdigest()),
+        ), direct=True)
+        folder = downloads.fetch(archive, self.root, self.output.append)
+        self.assertEqual((folder / "layer.dll").read_bytes(), self.dll)
+        self.assertEqual(server.requests, [""])  # One whole request, no ranges
+        with self.assertRaisesRegex(OSError, "did not match its expected SHA-256"):
+            downloads.fetch(replace(archive, folder="other", members=(Member("signedbin/layer.dll", "layer.dll", "0" * 64),)),
+                            self.root, self.output.append)
+        self.assertEqual(list((self.root / "other").glob("layer.dll*")), [])
+
     def test_a_server_without_ranges_is_refused(self):
         server = self.serve(ranges=False)
         with self.assertRaisesRegex(OSError, "whole file instead of part"):
@@ -195,7 +211,7 @@ class LayerFileTests(unittest.TestCase):
 
     @patch.object(sys, "platform", "linux")
     def test_a_missing_compiler_is_fetched_once_and_a_failure_only_warns(self):
-        project = self.project("victory")
+        project = self.project("cool_fox")
         recipe = project.recipes["linux"]
         self.library._artifact(project, recipe).parent.mkdir(parents=True)
         with patch.object(downloads, "fetch", side_effect=OSError("offline")) as fetch:
@@ -208,7 +224,7 @@ class LayerFileTests(unittest.TestCase):
 
     @patch.object(sys, "platform", "win32")
     def test_windows_uses_its_own_compiler(self):
-        project = self.project("victory")
+        project = self.project("cool_fox")
         with patch.object(downloads, "fetch") as fetch:
             env = self.library._layer_files(project, project.recipes["windows"], self.runner, {})
         fetch.assert_not_called()
@@ -233,6 +249,22 @@ class LayerFileTests(unittest.TestCase):
                                             self.runner, {})
         self.assertEqual(env["VICTORY_STREAMLINE_DIR"], proton_game_path(folder))
         self.assertFalse(self.library.needs_dlss_files(self.project("cool_fox")))
+
+    def test_amd_files_are_named_once_fetched(self):
+        project = self.project("razda4a")
+        with patch.object(sys, "platform", "linux"):
+            self.assertTrue(self.library.needs_amd_files(project))
+            self.assertFalse(self.library.needs_amd_files(self.project("cool_fox")))
+            recipe = replace(project.recipes["linux"], native_d3dcompiler=False)
+            self.assertNotIn("VICTORY_FIDELITYFX_DIR", self.library._layer_files(project, recipe, self.runner, {}))
+            folder = self.fetched(downloads.FIDELITYFX)
+            self.assertFalse(self.library.needs_amd_files(project))
+            env = self.library._layer_files(project, recipe, self.runner, {})
+        self.assertEqual(env["VICTORY_FIDELITYFX_DIR"], proton_game_path(folder))
+        with patch.object(self.library, "_fetch", return_value=True) as fetch, patch.object(sys, "platform", "win32"):
+            self.library.fetch_layer_files(project, self.runner)
+            self.library.fetch_layer_files(project, self.runner, amd=True)
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], [downloads.FIDELITYFX])
 
     @patch.object(sys, "platform", "linux")
     def test_dlss_files_come_only_with_consent(self):

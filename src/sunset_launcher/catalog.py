@@ -81,6 +81,9 @@ class Recipe:
     # A launch command that replaces the VICTORY_* environment with its own takes its settings as arguments:
     # launch_env and Launch options' VICTORY_* entries are passed as `<settings_arg> NAME=VALUE` before {options}.
     settings_arg: str = ""
+    # What the layer's own switches begin with: settings_arg passes these, and the layer's run-time folders and
+    # NVIDIA's files are named by them. Darner (VIctory-NVIDIA renamed) uses DARNER_.
+    setting_prefix: str = "VICTORY_"
     # A launch script that clears VICTORY_* itself and takes settings as bare NAME=VALUE words after its mode: the
     # same settings go there, for a warm-up as well as a launch.
     settings_words: bool = False
@@ -98,6 +101,9 @@ class Recipe:
     streamline: bool = False
     # With streamline: also DLSS Ray Reconstruction's two files, fetched with the others.
     ray_reconstruction: bool = False
+    # AMD's FidelityFX DLLs (FSR upscaling and frame generation), fetched after the user agrees and named by
+    # <setting_prefix>FIDELITYFX_DIR.
+    fidelityfx: bool = False
 
 
 @dataclass(frozen=True)
@@ -113,6 +119,8 @@ class Project:
     upstream_unavailable: str = ""
     # Earlier upstream addresses. A checkout still pointing at one is moved to `repository`.
     previous_repositories: tuple[str, ...] = ()
+    # The branch to build when it is not the repository's default one; updates follow that branch.
+    branch: str = ""
     # A layer handed out as a zip rather than a repository: the folder its source has in the extracted zip. Install
     # asks for the extracted folder and imports every project of the same bundle_name from it into a local checkout.
     bundle: str = ""
@@ -401,91 +409,6 @@ TUXBOX_RECIPES = {
 VICTORY_LAUNCH_PATHS = (("VICTORY_CACHE_DIR", "cache"), ("VICTORY_DATA_DIR", "data"))
 
 
-DEXNOM_REPOSITORY = "https://github.com/DexNom/VIctory"
-# DexNom RayTime (marked outdated upstream). Its victory-play.exe sets switches from its flags and starts
-# `victory run <exe> --execute --console <profile> --unimplemented trap`, which the launcher runs itself: its flags are
-# the game settings below, its shortcuts' profiles (Experimental RT, FSR Quality 4K) picks of them.
-DEXNOM_CHOICES = (
-    Choice("rt", "Ray tracing", (
-        Option("default", "Default (each stage its own setting)"),
-        Option("on", "On (experimental)", settings=(("VICTORY_RAY_TRACING", "1"),)),
-        Option("off", "Off", settings=(("VICTORY_RAY_TRACING", "0"),)),
-        Option("static", "Prebuilt world structure only", settings=(("VICTORY_RAY_TRACING", "static-bvh"),)),
-    ), tip="--rt, --no-rt and --rt-static-bvh. The FSR Quality 4K shortcut, the tested Radeon profile, plays with "
-           "it on. Static: rays traced through the world's prebuilt structure without rebuilding moving geometry; "
-           "moving objects may lack shadows or reflections."),
-    Choice("picture", "Picture", (
-        Option("game", "The game's own"),
-        Option("1440", "2560x1440", settings=(("VICTORY_NATIVE_1440P", "1"), ("VICTORY_RENDER_1080P", "0"),
-                                              ("VICTORY_FSR_4K", "0"))),
-        Option("1080to1440", "1080p to 1440p", settings=(("VICTORY_NATIVE_1440P", "1"), ("VICTORY_RENDER_1080P", "1"),
-                                                         ("VICTORY_FSR_4K", "0"))),
-        *(Option(f"fsr-{mode}", f"FSR {mode.title()} to 4K (Series X)", settings=(("VICTORY_FSR_4K", mode),))
-          for mode in ("quality", "balanced", "performance")),
-    ), tip="--native-1440p, --1080p-to-1440p and --fsr-<preset>. FSR at 4K needs Series X and AMD's FidelityFX 4.1.2 "
-           "provider in a fidelityfx folder beside victory.exe or in VICTORY_FIDELITYFX_DIR; DexNom supplies it "
-           "separately."),
-    Choice("local_gpu_memory", "Draw inputs in card memory", (
-        Option("off", "Off"), Option("on", "On", settings=(("VICTORY_LOCAL_GPU_INPUTS", "1"),)),
-    ), tip="--local-gpu-memory, in the FSR Quality 4K profile."),
-    Choice("sparse_textures", "Sparse texture mips", (
-        Option("off", "Off"), Option("on", "On", settings=(("VICTORY_LEVELS_ON_DEMAND", "1"),)),
-    ), tip="--sparse-textures, in the FSR Quality 4K profile."),
-    Choice("upload_ahead", "Texture copy queue", (
-        Option("default", "Default"),
-        Option("on", "On", settings=(("VICTORY_UPLOAD_AHEAD", "1"),)),
-        Option("off", "Off", settings=(("VICTORY_UPLOAD_AHEAD", "0"),)),
-    ), tip="--upload-ahead / --no-upload-ahead; the FSR Quality 4K profile turns it off."),
-    Choice("capture_readbacks", "Dirty-page readback capture", (
-        Option("off", "Off"), Option("on", "On", settings=(("VICTORY_CAPTURE_READBACKS", "1"),)),
-    ), tip="--capture-readbacks, in the FSR Quality 4K profile."),
-    Choice("rt_write_stats", "Ray tracing write statistics", (
-        Option("off", "Off"), Option("on", "On", settings=(("VICTORY_RT_WRITE_STATS", "1"),)),
-    ), tip="--rt-write-stats, in the FSR Quality 4K profile: counts into the log."),
-    Choice("ambient_fallback", "Ambient fill", (
-        Option("on", "On"), Option("off", "Off", settings=(("VICTORY_AMBIENT_FALLBACK", "0"),)),
-    ), tip="With ray tracing off, a light diffuse fill from each material's base colour (VICTORY_AMBIENT_FALLBACK; "
-           "DexNom's Experimental NVIDIA start sets it). Some interiors can still look darker."),
-    Choice("cpu_workers", "CPU submission workers", (
-        Option("off", "Baseline"),
-        Option("on", "Four workers (experiment)", settings=(("VICTORY_FILL_WORKERS", "4"), ("VICTORY_PARALLEL_PRELUDES", "1"))),
-    ), tip="DexNom's CPU submission test: four workers for upload batches and transition lists recorded in parallel."),
-    Choice("hud", "Debug HUD", (
-        Option("on", "On"), Option("off", "Off", settings=(("VICTORY_DEBUG_HUD", "0"),)),
-    ), tip="victory-play turns it on unless VICTORY_DEBUG_HUD is set."),
-)
-DEXNOM_RECIPES = {
-    host: replace(
-        recipe,
-        dependencies=(*recipe.dependencies, powershell),
-        steps=(
-            Step(
-                (powershell, "-NoProfile", "-NonInteractive", *policy, "-File", "Initialize-FormatTables.ps1"),
-                "Download and verify DexNom format tables",
-            ),
-            Step((*recipe.steps[0].command, "--features", "diagnostics", "--bin", "victory"), "Build DexNom Runtime"),
-        ),
-        command=("{artifact}", "run", "{game}", "--execute", "--console", "{console_mode}", "--unimplemented", "trap", "{options}"),
-        launch_paths=VICTORY_LAUNCH_PATHS,
-        launch_env=(("VICTORY_DEBUG_HUD", "1"),),
-        choices=DEXNOM_CHOICES,
-        # victory-warm.exe's shader preload: `victory warm <game folder>`, shaders and compute pipelines.
-        warmup=("{artifact}", "warm", "{game_dir}", "{options}"),
-        warmup_jobs_arg="--jobs",
-        warmup_progress="count",
-        options_hint="Put -- before arguments for the game",
-        requirements=(*recipe.requirements, "Install PowerShell (pwsh) to initialize the format tables.")
-        if host == "linux" else recipe.requirements,
-        launch_note=("Proton launch is experimental. Upstream targets Windows x64."
-                     if host == "linux" else "Upstream recommends a current Direct3D 12 driver with mesh shaders and Shader Model 6.6."),
-    )
-    for host, recipe, powershell, policy in (
-        ("linux", VICTORY_RECIPES["linux"], "pwsh", ()),
-        ("windows", VICTORY_RECIPES["windows"], "powershell.exe", ("-ExecutionPolicy", "RemoteSigned")),
-    )
-}
-
-
 # The original codec-d/cool_fox repository is unavailable. This mirror has the same history.
 COOL_FOX_REPOSITORY = "https://github.com/DoubleGhosty/cool_fox"
 COOL_FOX_PREVIOUS = ("https://github.com/codec-d/cool_fox",)
@@ -576,86 +499,6 @@ COOL_FOX_RECIPES = {
 }
 
 
-SCARLETT_REPOSITORY = "https://github.com/Yaekai/victory-scarlett-3070"
-# Settings from the fork's scripts/play-3070.ps1; its parameters are the game settings below, defaults first. The
-# script also sets VICTORY_GAME_DIR, which `run` does not need.
-SCARLETT_LAUNCH_ENV = (
-    ("VICTORY_PIPELINE_BOOK", "1"), ("VICTORY_LOG", "info"), ("VICTORY_FRAME_INTERVAL_MS", "16.667"),
-    # 8 GB VRAM budget and page pool
-    ("VICTORY_DYNAMIC_SLOTS", "524288"), ("VICTORY_MAX_PRELUDES", "32"),
-    ("VICTORY_TEXTURE_ROOM_PERCENT", "94"),
-    ("VICTORY_PAGE_POOL", "1"), ("VICTORY_STAGING_PACK", "1"), ("VICTORY_LEVELS_ON_DEMAND", "0"),
-    # Submission and upload
-    ("VICTORY_WAIT_RESIDENT", "0"), ("VICTORY_JOIN_COPIES", "0"), ("VICTORY_REFRESH_ONCE", "0"),
-    ("VICTORY_CARD_REHASH_RUNS", "1"), ("VICTORY_BACK_OWN_VIEW", "1"), ("VICTORY_WIDE_MERGE", "1"),
-    ("VICTORY_MIRROR_FAST", "1"), ("VICTORY_PIPELINE_WAIT_MS", "20"), ("VICTORY_NO_WATCHDOG", "1"),
-    ("VICTORY_ASYNC_SUBMIT", "1"), ("VICTORY_QUEUE2", "1"), ("VICTORY_INDIRECT_WINDOW", "1"),
-    ("VICTORY_TEXTURE_NO_WAIT", "1"), ("VICTORY_COPY_PLAIN", "1"), ("VICTORY_WIDE_TEXTURES", "1"),
-    ("VICTORY_INDIRECT_GATHER", "1"), ("VICTORY_LATE_WAIT_LISTS", "1024"), ("VICTORY_CARD_FILLS_BATCH", "0"),
-    ("VICTORY_GATHER_DISPATCH", "0"), ("VICTORY_RELAY", "2"), ("VICTORY_WIDE_BACK", "1"),
-    ("VICTORY_RELAY_COPY", "1"), ("VICTORY_CARD_STEPS", "2"), ("VICTORY_INDIRECT_BATCH", "2"),
-    ("VICTORY_MAP_THREADS", "1"), ("VICTORY_CARD_AWAKE", "0"), ("VICTORY_SHOW_AFTER", "1"),
-    ("VICTORY_JOIN_PARTS", "8"), ("VICTORY_UPLOAD_AHEAD", "1"), ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
-    ("VICTORY_POOL_DISCARD", "1"), ("VICTORY_FILL_TITLE", "1"), ("VICTORY_PARTIAL_DELTA", "1"),
-    ("VICTORY_BAKE_DELTA", "1"), ("VICTORY_MAP_LOCK_FINE", "1"), ("VICTORY_POOL_CAP", "1"),
-    ("VICTORY_TABLE_MEMO", "1"), ("VICTORY_LIST_ALIAS_EXACT", "1"), ("VICTORY_LIST_HOLD", "1"),
-    ("VICTORY_EARLY_TEXTURES_MS", "40"), ("VICTORY_BAKE_TEXTURES_MS", "10000"), ("VICTORY_HEAP_PASS_MAX", "0"),
-    ("VICTORY_HEAP_CHANGED_MAX", "0"),
-    # A decal-heap defrag pass and the water's two tiled light programs, which leave dark tiles on NVIDIA
-    ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,5dc3b25986622949,6f225b641c5b0708"),
-    ("VICTORY_WC_NO_BACK", "1"), ("VICTORY_WC_NO_BACK_MIN_KB", "1024"), ("VICTORY_SYNC_IN_PLACE", "1"),
-    ("VICTORY_SPANS_QUICK", "1"), ("VICTORY_SYNC_FINE", "1"), ("VICTORY_HEAP_SYNC_FIRST", "1"),
-    ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"), ("VICTORY_SOFT_VIEWS", "copies"), ("VICTORY_SAMPLERS_MADE", "1"),
-    ("VICTORY_TABLE_NAMED_ONLY", "1"), ("VICTORY_QUEUE_MARKS", "1"), ("VICTORY_PORT_CONSTANTS", "1"),
-    ("VICTORY_EARLY_DEPTH", "1"), ("VICTORY_COPY_BESIDE", "1"), ("VICTORY_STORE_BESIDE", "1"),
-    ("VICTORY_GPU_BACK_MAX_KB", "1024"),
-)
-# play-3070.ps1's parameters. The lighting stand-ins are set only when ray tracing and probe rays are off.
-SCARLETT_CHOICES = (
-    Choice("mip_drop", "Texture detail", tuple(
-        Option(str(drop), label, settings=(("VICTORY_TEXTURE_MIP_DROP", str(drop)),))
-        for drop, label in ((1, "One level dropped (8 GB cards)"), (0, "Full (12 GB or more)"), (2, "Two levels dropped"),
-                            (3, "Three levels dropped"))
-    ), tip="-MipDrop: the most detailed texture levels left out to fit the card's memory."),
-    Choice("card_buffers", "Card buffers", tuple(
-        Option(mb, f"{mb} MB", settings=(("VICTORY_CARD_BUFFERS_MB", mb),)) for mb in ("1024", "512", "768", "1536", "2048")
-    ), tip="-CardBuffersMB: memory on the card for the title's buffers."),
-    Choice("card_windows", "Card windows", tuple(
-        Option(mb, f"{mb} MB", settings=(("VICTORY_CARD_WINDOWS_MB", mb),)) for mb in ("512", "256", "768", "1024")
-    ), tip="-CardWindowsMB: memory on the card for windows of title memory."),
-    Choice("lighting", "Lighting", (
-        Option("standin", "Stand-in light and reflections", settings=(
-            ("VICTORY_AMBIENT", "0.8"), ("VICTORY_AMBIENT_AIR", "1.5"), ("VICTORY_AMBIENT_SPECULAR", "1"))),
-        Option("probe", "Probe rays", settings=(("VICTORY_PROBE_RAYS", "1"), ("VICTORY_PLANE_NOW", "1"))),
-        Option("rt", "The game's ray tracing", settings=(("VICTORY_BVH_BUILDER", "1"),)),
-    ), tip="The script's default stand-ins, -ProbeRays, or -RayTracing (the game's own ray tracing structure)."),
-    Choice("hooks", "GPU-only hooks", (
-        Option("off", "Off"),
-        Option("on", "On", settings=(("VICTORY_GPU_ONLY", "1"), ("VICTORY_KNOWN_WRITES", "1"))),
-    ), tip="-Hooks: memory only the card writes kept on the card, with the title's known writes."),
-    Choice("auto_a", "Press A at the start", (Option("0", "Off"),) + tuple(
-        Option(n, f"For {n} seconds", settings=(("VICTORY_AUTO_A", n),)) for n in ("30", "60", "120")
-    ), tip="-AutoA: the pad's A button pressed for that long after the start, through the opening screens."),
-)
-SCARLETT_RECIPES = {
-    host: replace(
-        recipe,
-        steps=(replace(recipe.steps[0], label="Build Scarlett 3070"),),
-        launch_paths=VICTORY_LAUNCH_PATHS,
-        **FORK_WARMUP,
-        launch_env=SCARLETT_LAUNCH_ENV,
-        choices=SCARLETT_CHOICES,
-        console_modes=("series-s", "series-x"),
-        options_hint="e.g. VICTORY_PIPELINE_WAIT_MS=10 · put -- before arguments for the game",
-        launch_note=(
-            "Tuned for 8 GB NVIDIA cards. On 12 GB or more, pick full texture detail, and Series X on a faster GPU."
-            + (" Proton launch is experimental." if host == "linux" else "")
-        ),
-    )
-    for host, recipe in VICTORY_RECIPES.items()
-}
-
-
 NVIDIA_RT_REPOSITORY = "https://github.com/Kemerd/VIctory-NVIDIA-RT"
 # PLAY.cmd only builds `victory.exe play` arguments, so the launcher runs `play` itself. `play` sets its own
 # switches and drops other VICTORY_* variables, so the preset goes in as --set. Resolution, DLSS, frame
@@ -693,15 +536,28 @@ FG_TYPE_CHOICE = Choice("fg_type", "Frame generation type", (
        "fetch them.")
 # The F1 menu rows `play` takes as options, offered by the choices above; the GPU row lists the PC's cards, and
 # KEY BINDINGS only opens a page.
+# Darner's menu also has rows that are not switches: the page of rows shown, the presets (sets of other rows; the one
+# that changes a start is offered on its own) and ray tracing (which stands for two switches, offered as one choice).
+# Rows are named without their prefix here, VICTORY_ or DARNER_.
 F1_PLAY_ROWS = frozenset({
-    "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FG_TYPE", "VICTORY_MENU_FPS", "VICTORY_MENU_CONSOLE",
-    "VICTORY_MENU_RES", "VICTORY_ADAPTER", "VICTORY_MENU_KEY_BINDINGS",
+    "MENU_DLSS", "MENU_FRAMEGEN", "MENU_FG_TYPE", "MENU_FPS", "MENU_CONSOLE", "MENU_RES", "ADAPTER",
+    "MENU_KEY_BINDINGS", "MENU_PAGE", "MENU_PRESET", "MENU_RT",
 })
 
 
+def _bare(var: str) -> str:
+    """A switch's name without the layer's prefix."""
+    for prefix in ("VICTORY_", "DARNER_"):
+        if var.startswith(prefix):
+            return var.removeprefix(prefix)
+    return var
+
+
 def f1_rows(fork: str, skip: frozenset[str] | set[str] = frozenset()) -> tuple:
-    """The rows of a fork's F1 menu (f1_menus.py) the launcher offers itself."""
-    return tuple(row for row in MENUS[fork]["rows"] if row[0] not in F1_PLAY_ROWS | set(skip) and len(row[2]) > 1)
+    """The rows of a fork's F1 menu (f1_menus.py) the launcher offers itself. skip: rows it offers otherwise, by
+    their name with either prefix."""
+    left_out = F1_PLAY_ROWS | {_bare(var) for var in skip}
+    return tuple(row for row in MENUS[fork]["rows"] if _bare(row[0]) not in left_out and len(row[2]) > 1)
 
 
 def f1_choices(fork: str, skip: frozenset[str] | set[str] = frozenset()) -> tuple[Choice, ...]:
@@ -713,7 +569,7 @@ def f1_choices(fork: str, skip: frozenset[str] | set[str] = frozenset()) -> tupl
         default = default if default in dict(values) else values[0][0]
         ordered = sorted(values, key=lambda pair: pair[0] != default)
         choices.append(Choice(
-            var.removeprefix("VICTORY_").lower(), label,
+            _bare(var).lower(), label,
             tuple(Option(value or "unset", text, settings=() if value == default else ((var, value),))
                   for value, text in ordered),
             tip=about,
@@ -860,7 +716,6 @@ NVIDIA_RT_RECIPES = {
 }
 
 
-NVIDIA_REPOSITORY = "https://github.com/trustno1-coder/VIctory-NVIDIA"
 # The fork VIctory-NVIDIA-RT comes from. Its `victory play` (what a double click on victory.exe runs) sets its own
 # switches and clears other VICTORY_* variables, so settings go in as --set as for the RT fork. The F1 menu's saved
 # console, picture, DLSS, frame generation, frame cap, window and ray tracing win over play's options, so the
@@ -908,7 +763,8 @@ NVIDIA_PLAY_KEYS = (
     "VICTORY_MENU_FPS", "VICTORY_FULLSCREEN", "VICTORY_BVH_BUILDER", "VICTORY_MENU_FG_TYPE",
 )
 NVIDIA_MENU_KEYS = tuple(dict.fromkeys((*NVIDIA_PLAY_KEYS, *f1_keys("nvidia", NVIDIA_OWN_ROWS))))
-NVIDIA_RECIPES = {
+# The VIctory-NVIDIA forks' recipe (TUFF, Miranda, victory-fork, Whiplash NVIDIA). VIctory-NVIDIA itself is Darner now.
+VICTORY_NVIDIA_RECIPES = {
     host: replace(
         recipe,
         steps=(replace(recipe.steps[0], label="Build VIctory-NVIDIA"),),
@@ -935,6 +791,71 @@ NVIDIA_RECIPES = {
         ),
     )
     for host, recipe in VICTORY_RECIPES.items()
+}
+
+
+DARNER_REPOSITORY = "https://codeberg.org/TrustNo1-Coder/Darner"
+# VIctory-NVIDIA, renamed after its GitHub repository was taken down: darner.exe, DARNER_ switches,
+# %LOCALAPPDATA%\darner, and a new history on Codeberg. At its first start it moves %LOCALAPPDATA%\victory there and
+# takes VICTORY_ switches as DARNER_ ones where those are unset; the launcher passes the new names, since `play` sets
+# its own DARNER_ defaults, which an old name would not override.
+
+
+def _darner(choices: tuple[Choice, ...]) -> tuple[Choice, ...]:
+    """VIctory-NVIDIA's choices under Darner's names."""
+    def renamed(text: str) -> str:
+        return text.replace("victory.exe", "darner.exe").replace("%LOCALAPPDATA%\\victory", "%LOCALAPPDATA%\\darner")
+    return tuple(replace(
+        choice, tip=renamed(choice.tip),
+        options=tuple(replace(option, settings=tuple(
+            (f"DARNER_{_bare(key)}" if key.startswith("VICTORY_") else key, value) for key, value in option.settings
+        )) for option in choice.options),
+    ) for choice in choices)
+
+
+DARNER_CHOICES = _darner(tuple(choice for choice in NVIDIA_PLAY_CHOICES if choice.key != "rt")) + (
+    # F1's RAY TRACING row: the two switches it stands for (they never run together).
+    Choice("rt", "Ray tracing", (
+        Option("off", "Off"),
+        # "on", as the launcher saved VIctory-NVIDIA's software ray tracing.
+        Option("on", "Software (the title's own, emulated)", settings=(("DARNER_BVH_BUILDER", "1"),)),
+        Option("hardware", "Hardware (the card's RTX cores)", settings=(("DARNER_HW_RT", "1"),)),
+    ), tip="The game's own ray tracing: light, shadows and reflections, as the F1 menu's RAY TRACING. Software walks "
+           "it in translated shaders; hardware on the card's ray tracing cores. Slower, and it needs more of the card's "
+           "memory. Off, a light estimate stands in."),
+    Choice("ultra", "Ultra performance", (
+        Option("off", "Off"),
+        Option("on", "On (weak PCs: the cheapest picture)", settings=(("DARNER_MENU_ULTRA", "1"),)),
+    ), tip="F1's ULTRA PERFORMANCE preset: ray tracing, the water light, the light, reflection and fog estimates, "
+           "repainted textures and the gray shadow lift off, and the card's memory kept to 6 GB, whatever the other "
+           "settings say. Its other presets (low to max) are sets of the settings below."),
+) + tuple(
+    # Its Series S row is called RESOLUTION, as the Series X one is.
+    replace(choice, label="Series S resolution") if choice.key == "menu_s_res" else choice
+    for choice in f1_choices("nvidia", NVIDIA_OWN_ROWS | {"VICTORY_HW_RT", "VICTORY_MENU_ULTRA"})
+)
+DARNER_MENU_KEYS = tuple(dict.fromkeys((
+    *(f"DARNER_{_bare(key)}" for key in NVIDIA_PLAY_KEYS), "DARNER_HW_RT", "DARNER_MENU_ULTRA", "DARNER_MENU_PRESET",
+    "DARNER_MENU_RT", *f1_keys("nvidia", NVIDIA_OWN_ROWS),
+)))
+NVIDIA_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(Step(
+            tuple("darner" if part == "victory" else part for part in recipe.steps[0].command), "Build Darner",
+            recipe.steps[0].working_directory,
+        ),),
+        artifact=recipe.artifact.replace("/victory.exe", "/darner.exe"),
+        setting_prefix="DARNER_",
+        shader_cache="darner",
+        launch_paths=(("DARNER_CACHE_DIR", "cache"), ("DARNER_DATA_DIR", "data")),
+        run_env=tuple((f"DARNER_{_bare(key)}", value) for key, value in recipe.run_env),
+        choices=DARNER_CHOICES,
+        menu_file="darner/darner-settings.txt",
+        menu_keys=DARNER_MENU_KEYS,
+        options_hint="e.g. DARNER_X=1 · other play arguments",
+    )
+    for host, recipe in VICTORY_NVIDIA_RECIPES.items()
 }
 
 
@@ -1012,7 +933,7 @@ TUFF_RECIPES = {
                if host == "linux" else "")
         ),
     )
-    for host, recipe in NVIDIA_RECIPES.items()
+    for host, recipe in VICTORY_NVIDIA_RECIPES.items()
 }
 
 
@@ -1132,6 +1053,131 @@ FOXHOUND_RECIPES = {
             "Uses the switches foxhound's own launcher sets. Its F1 settings window is part of that launcher, so "
             "change settings here instead. DLSS uses NVIDIA's files, which the launcher offers to download when it "
             "builds." + (" Proton launch is experimental." if host == "linux" else "")
+        ),
+    )
+    for host, recipe in VICTORY_RECIPES.items()
+}
+
+
+RAZDA4A_REPOSITORY = "https://github.com/crossducking/RAZDA4A-ENGINE"
+# RAZDA4A ENGINE (formerly RAZDA4A XEN): a VIctory fork for AMD Radeon RDNA2 or newer on 16 GB PCs. Its main branch is
+# a prebuilt package; the launcher builds the dev branch's source instead. Its RAZDA4A XEN.bat (and the .NET launcher
+# beside it) clears VICTORY_*, sets the switches below and starts `victory run --console series-s <exe> --execute`;
+# their settings window's profiles and settings are the game settings. Its PC FidelityFX (FSR) upscaling and frame
+# generation load AMD's signed DLLs, which the launcher fetches from AMD with the user's agreement.
+RAZDA4A_LAUNCH_ENV = _env(
+    "VICTORY_LOG=warn,victory_gpu::host=info,victory_gpu::pipeline=info "
+    "VICTORY_AMBIENT=0.75 VICTORY_AMBIENT_AIR=1.5 VICTORY_AMBIENT_REFLECT=1.0 VICTORY_SCALAR_SPLITS=0 "
+    "VICTORY_SHOW_AFTER=1 VICTORY_KEEP_SHOWN=2 VICTORY_TEXTURE_AWAY_MS=10000 VICTORY_TEXTURE_NO_WAIT=1 "
+    "VICTORY_TEXTURE_LOOK_MS=350 VICTORY_SKIP_PIPELINES=240cb516c1af0bc3 "
+    "VICTORY_FIDELITYFX_FRAMEGEN=0 VICTORY_FRAMEGEN_AHEAD=1 VICTORY_SUBMIT_FRAMES=2 VICTORY_FRAMEGEN_EMA=1 "
+    "VICTORY_FRAMEGEN_HUDLESS=1 VICTORY_ALLOW_TEARING=1 VICTORY_VSYNC=0 VICTORY_FRAME_INTERVAL_MS=0 "
+    "VICTORY_TITLE_FPS=60 VICTORY_FILE_PHYSICAL=0 VICTORY_STAGING_BAR=0 VICTORY_STAGE3_UNPIN_AFFINITY=1 "
+    "VICTORY_LANE_CORE=1 VICTORY_HEAP_RECHECK=0 VICTORY_WC_NO_BACK=1 VICTORY_WC_KEEP_STORES=1 "
+    "VICTORY_WC_NO_BACK_MIN_KB=256 VICTORY_JOIN_PARTS=12 VICTORY_THIN=1 VICTORY_THIN_THREADS=5 "
+    "VICTORY_LAND_THREADS=2 VICTORY_LAND_SKIP=1 VICTORY_WIDE_BACK=1 VICTORY_WIDE_SPIN=0 VICTORY_HELPER_PRIORITY=1 "
+    "VICTORY_COMPUTE_WAIT_MS=5000 VICTORY_COMPUTE_LATE_WAIT_MS=400 VICTORY_SCREEN_WAIT_MS=500 "
+    "VICTORY_PIPELINE_WAIT_MS=200 VICTORY_PIPELINE_FIRST_WAIT_MS=12 VICTORY_PIPELINE_FIRST_CS_MS=20 "
+    "VICTORY_PIPELINE_WORKERS=2 VICTORY_SCREEN_WORKERS=1 VICTORY_LIBRARY=1 VICTORY_LIBRARY_STORE_LATER=1 "
+    "VICTORY_LIBRARY_SAVE_S=60 VICTORY_PIPELINE_BOOK=1 VICTORY_CARD_STEPS=2 VICTORY_PLACED_ORDER=1 "
+    "VICTORY_FETCH_CHECK=1 VICTORY_RELAY=2 VICTORY_RELAY_COPY=1 VICTORY_CARD_REHASH_RUNS=1 VICTORY_JOIN_COPIES=1 "
+    "VICTORY_JOIN_BARRIERS=1 VICTORY_UP_QUEUE=1 VICTORY_INDIRECT_WINDOW=0 VICTORY_INDIRECT_BATCH=1 "
+    "VICTORY_MAP_THREADS=1 VICTORY_CARD_AWAKE=1 VICTORY_UPLOAD_AHEAD=1 VICTORY_HOLES_ONCE=30 VICTORY_FILE_CACHE=1 "
+    "VICTORY_CLOSED_PLAN=1 VICTORY_PORT_JOURNAL=1 VICTORY_PORT_GUARD=1 VICTORY_PORT_DESCRIPTORS=1 "
+    "VICTORY_SWEEP_ASYNC=1 VICTORY_RESIDENCY=1 VICTORY_SEGMENT_TIGHT=92 VICTORY_WAIT_RESIDENT=textures "
+    "VICTORY_SCRATCH_SPARE_MB=128 VICTORY_READ_KEEP_MB=32 VICTORY_STAGING_IDLE_MS=1500 VICTORY_WINDOW_IDLE_MS=2500 "
+    "VICTORY_KEEP_FREED=0 VICTORY_LIST_IDLE_MOST=512 VICTORY_LIST_IDLE_TRIM_S=60 VICTORY_LATE_WAIT_LISTS=256 "
+    "VICTORY_BURY_LAG=4 VICTORY_SNAPSHOT_POOL=32 VICTORY_KBM_PC=1 VICTORY_PANEL=1 VICTORY_PANEL_POS=top-right "
+    "VICTORY_FSR_PC=1"
+)
+# Its Safe Mode profile (presets\4_Safe_Mode_8GB_12GB_VRAM.bat): VSync, tighter memory budgets for 8-12 GB cards.
+RAZDA4A_SAFE = _env(
+    "VICTORY_ALLOW_TEARING=0 VICTORY_VSYNC=1 VICTORY_SUBMIT_FRAMES=1 VICTORY_THIN_THREADS=4 VICTORY_FILE_PHYSICAL=1 "
+    "VICTORY_STAGING_BAR=0 VICTORY_SEGMENT_TIGHT=85 VICTORY_TEXTURE_KEEP_PERCENT=54 VICTORY_TEXTURE_ROOM_PERCENT=74 "
+    "VICTORY_TEXTURE_STAGE_MB=64 VICTORY_STAGING_MAX_MB=96 VICTORY_STAGING_IDLE_MS=1000 VICTORY_WINDOW_BUDGET_MB=96 "
+    "VICTORY_WINDOW_IDLE_MS=2000 VICTORY_SEND_SPARE_MB=24 VICTORY_SCRATCH_SPARE_MB=32 VICTORY_READ_KEEP_MB=16 "
+    "VICTORY_CARD_BUFFERS_MIN_KB=128 VICTORY_CARD_BUFFERS_MB=768 VICTORY_CARD_ROOM_FOR_TARGETS_MB=1536 "
+    "VICTORY_LIST_IDLE_MOST=128 VICTORY_LIST_IDLE_TRIM_S=30 VICTORY_LATE_WAIT_LISTS=128 VICTORY_SNAPSHOT_POOL=24"
+)
+
+
+def _switch(key: str, label: str, var: str, values: tuple[tuple[str, str], ...], tip: str) -> Choice:
+    """A setting of RAZDA4A's settings window: the first value is its launch script's, which the base sets."""
+    return Choice(key, label, tuple(
+        Option(value, text, settings=() if index == 0 else ((var, value),)) for index, (value, text) in enumerate(values)
+    ), tip=tip)
+
+
+RAZDA4A_CHOICES = (
+    Choice("profile", "Profile", (
+        Option("balanced", "Main (12-16 GB of video memory)"),
+        Option("safe", "Safe mode (8 GB of video memory)", settings=RAZDA4A_SAFE),
+    ), tip="Main: the verified Stage 3.8 setup. Safe mode: VSync, file-backed console memory and tighter memory "
+           "budgets for 8 GB cards; it wins over the settings below that it sets."),
+    _switch("fsr_pc", "PC FidelityFX upscaling (FSR)", "VICTORY_FSR_PC", (("1", "On"), ("0", "Off (the game's own)")),
+            "AMD's PC FSR upscaler in place of the game's own, as RAZDA4A always starts. Needs AMD's FidelityFX "
+            "files, which the launcher offers to download when it builds; without them the game stops at the start."),
+    _switch("skip_intro", "Startup intro videos", "VICTORY_SKIP_INTRO", (("0", "Play"), ("1", "Skip")),
+            "Fast-forwards the boot clips to their last frame; in-game videos stay."),
+    _switch("vsync", "VSync", "VICTORY_VSYNC", (("0", "Off"), ("1", "On")),
+            "Less tearing, a little more input latency. Safe mode turns it on."),
+    _switch("tearing", "Allow tearing", "VICTORY_ALLOW_TEARING", (("1", "On"), ("0", "Off")),
+            "With VSync off: the lowest latency, friendly to FreeSync and other variable refresh."),
+    _switch("hudless", "HUD-less frame generation", "VICTORY_FRAMEGEN_HUDLESS", (("1", "On"), ("0", "Off")),
+            "Frame generation gets the picture without the interface, so the HUD and minimap do not ghost."),
+    _switch("panel", "Performance overlay (F3)", "VICTORY_PANEL", (("1", "On"), ("0", "Off")),
+            "Native and generated frame rate, frame times, GPU, video memory, RAM and CPU. F3 toggles it."),
+    _switch("panel_pos", "Overlay corner", "VICTORY_PANEL_POS", (
+        ("top-right", "Top right"), ("top-left", "Top left"), ("bottom-right", "Bottom right"),
+        ("bottom-left", "Bottom left"),
+    ), "Top right keeps the game's top-left text clear."),
+    _switch("file_physical", "File-backed console memory", "VICTORY_FILE_PHYSICAL", (
+        ("0", "Off"), ("1", "On"), ("auto", "Auto"),
+    ), "The console's physical memory in a sparse file on the SSD instead of RAM: about 3.5 GB less committed on "
+       "16 GB PCs. Off by default since it stalled Windows 10 and PCs without Resizable BAR; Safe mode turns it on."),
+    _switch("pipeline_workers", "Shader pipeline workers", "VICTORY_PIPELINE_WORKERS",
+            (("2", "2"), ("4", "4"), ("6", "6")), "Background threads making GPU pipelines. 2 keeps 6-core CPUs responsive."),
+    _switch("thin_threads", "Command list threads", "VICTORY_THIN_THREADS",
+            (("5", "5"), ("4", "4"), ("6", "6"), ("8", "8")),
+            "Threads translating the game's draw lists. 5 suits 6-core CPUs; 6 to 8 for 8 cores or more."),
+    _switch("join_parts", "Joined list parts", "VICTORY_JOIN_PARTS", (("12", "12"), ("8", "8")),
+            "12 keeps vehicle doors and sub-meshes whole on 6-core CPUs."),
+    _switch("submit_frames", "Frames submitted ahead", "VICTORY_SUBMIT_FRAMES", (("2", "2"), ("1", "1")),
+            "2: the most native frames; 1: the tightest pacing. Frame generation uses 1."),
+    _switch("helper_priority", "Below-normal helper priority", "VICTORY_HELPER_PRIORITY", (("1", "On"), ("0", "Off")),
+            "Background workers below normal priority, so the render threads stay responsive."),
+    _switch("port_descriptors", "Descriptor write hooks", "VICTORY_PORT_DESCRIPTORS", (("1", "On"), ("0", "Off")),
+            "Catches the game's descriptor writes instead of scanning whole heaps: a large CPU saving in busy scenes."),
+    _switch("heap_recheck", "Heap recheck", "VICTORY_HEAP_RECHECK", (("0", "Off"), ("1", "On")),
+            "Off skips redundant descriptor heap re-scans: 10-15 ms of CPU a frame in open-world streaming."),
+    _switch("lane_core", "Dedicated submit core", "VICTORY_LANE_CORE", (("1", "On"), ("0", "Off")),
+            "A clean CPU lane for the submitting thread, with the console's thread affinity virtualized."),
+    # Last, so that it wins over the frames-ahead setting as RAZDA4A's launchers do.
+    Choice("framegen", "AMD FidelityFX frame generation", (
+        Option("off", "Off (pure native)"),
+        Option("on", "On (2x, HUD-less)", settings=(
+            ("VICTORY_FIDELITYFX_FRAMEGEN", "1"), ("VICTORY_FRAMEGEN_AHEAD", "0"), ("VICTORY_SUBMIT_FRAMES", "1"),
+        )),
+    ), tip="FSR 3.1 frame generation: one frame shown between each native one. Needs AMD's FidelityFX files."),
+)
+RAZDA4A_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(replace(recipe.steps[0], label="Build RAZDA4A ENGINE"),),
+        launch_paths=VICTORY_LAUNCH_PATHS,
+        launch_env=RAZDA4A_LAUNCH_ENV,
+        **FORK_WARMUP,
+        choices=RAZDA4A_CHOICES,
+        fidelityfx=True,
+        # Its launchers start the Series S profile.
+        console_modes=("series-s", "series-x"),
+        options_hint="e.g. VICTORY_PIPELINE_WORKERS=4 · put -- before arguments for the game",
+        launch_note=(
+            "For AMD Radeon RDNA2 or newer with 8 GB of video memory or more, an AVX2 CPU and 16 GB of RAM. Built "
+            "from its dev branch's source. FSR and frame generation use AMD's FidelityFX files, which the launcher "
+            "offers to download when it builds."
+            + (" Proton launch is experimental." if host == "linux" else
+               " On Windows 10 it needs Microsoft's newer Direct3D 12 runtime in a D3D12 folder beside victory.exe.")
         ),
     )
     for host, recipe in VICTORY_RECIPES.items()
@@ -1269,73 +1315,7 @@ MIRANDA_RECIPES = {
         choices=MIRANDA_CHOICES,
         menu_keys=MIRANDA_MENU_KEYS,
     )
-    for host, recipe in NVIDIA_RECIPES.items()
-}
-
-
-VICTORY_FORK_REPOSITORY = "https://github.com/fxceless/victory-fork"
-# fxceless's fork, which since 27 November 2026 builds on VIctory-NVIDIA's tree at 959dcaf: its `play` takes that
-# version's options (no frame generation type, ultra performance DLSS or --framegen-ready: frame generation is ready
-# unless --no-framegen-ready). Its own work since: the title's ray walks answered by the card's ray tracing hardware
-# (on by default) and title memory on the card. Build-Shaders.cmd runs `victory warm` with the options play gets.
-VICTORY_FORK_CHOICES = (
-    CONSOLE_CHOICE,
-    NVIDIA_PLAY_CHOICES[1],  # resolution
-    NVIDIA_PLAY_CHOICES[2],  # window
-    Choice("dlss", "DLSS", tuple(
-        Option(mode, label, args=("--dlss", mode)) for mode, label in (
-            ("quality", "Quality"), ("balanced", "Balanced"), ("performance", "Performance"),
-            ("dlaa", "DLAA (native, slowest)"), ("off", "Off (the game's upscaling)"),
-        )
-    ), tip="Needs NVIDIA's DLSS files, which the launcher offers to download when it builds."),
-    Choice("framegen", "Frame generation", (
-        Option("ready", "Ready, switched on with F1"),
-        *(Option(str(times), f"{times}x", args=("--framegen", str(times))) for times in range(2, 7)),
-        Option("none", "Not loaded", args=("--no-framegen-ready",)),
-    ), tip="DLSS frame generation needs an RTX 40 or later; 3x to 6x need an RTX 50. Not loaded leaves a little more "
-           "memory for textures."),
-    FPS_CHOICE,
-    Choice("rt_native", "Ray tracing on the RTX cores", (
-        Option("on", "On"),
-        Option("off", "Off (the old path, in shader code)", settings=(("VICTORY_RT_NATIVE", "0"),)),
-    ), tip="The fork's default: each ray's node test answered by the card's own ray tracing, over structures made on "
-           "the card from the title's. Needs DirectX Raytracing tier 1.1 (RTX cards); on a card without it pick Off. "
-           "Lighting is clearly better; the open world still runs at a few frames a second."),
-    Choice("windows_sparse", "Title memory on the card", (
-        Option("on", "Only the pieces in use"),
-        Option("off", "Whole windows, as before", settings=(("VICTORY_WINDOWS_SPARSE", "0"),)),
-    ), tip="Copies of title memory that draws read take the card's memory only for the 64 KiB pieces in use "
-           "(VICTORY_WINDOWS_SPARSE)."),
-    Choice("windows_direct", "Title memory sent straight", (
-        Option("on", "On"),
-        Option("off", "Off (a second copy in RAM)", settings=(("VICTORY_WINDOWS_DIRECT", "0"),)),
-    ), tip="Those copies are sent from the title's memory without a second copy in RAM (VICTORY_WINDOWS_DIRECT). "
-           "Together the two cut what the card shares with the PC's memory from about 4 GB to 2 GB."),
-) + f1_choices("hyphennn", NVIDIA_OWN_ROWS - {"VICTORY_BVH_BUILDER"})
-VICTORY_FORK_MENU_KEYS = tuple(dict.fromkeys((
-    "VICTORY_MENU_CONSOLE", "VICTORY_MENU_RES", "VICTORY_MENU_DLSS", "VICTORY_MENU_FRAMEGEN", "VICTORY_MENU_FPS",
-    "VICTORY_FULLSCREEN", *f1_keys("hyphennn", NVIDIA_OWN_ROWS - {"VICTORY_BVH_BUILDER"}),
-)))
-VICTORY_FORK_RECIPES = {
-    host: replace(
-        recipe,
-        steps=(replace(recipe.steps[0], label="Build victory-fork"),),
-        # No VICTORY_WINDOWS_BUILD in this version; Streamline's per-frame Reflex Sync errors as for VIctory-NVIDIA.
-        run_env=(("VICTORY_LOG", "info,streamline=off"),) if host == "linux" else (),
-        choices=VICTORY_FORK_CHOICES,
-        menu_keys=VICTORY_FORK_MENU_KEYS,
-        # Build-Shaders.cmd: `victory warm` with the options play gets, so the pipelines match a run's settings.
-        warmup_pipelines=("{artifact}", "warm", "{game}", "{options}"),
-        warmup_pipelines_choices=True,
-        launch_note=(
-            "Game settings here win over the same ones in the F1 menu, which still sets everything else. "
-            + "Ray tracing runs on the card's RTX cores by default and needs DirectX Raytracing tier 1.1. "
-            + "DLSS and frame generation use NVIDIA's files, which the launcher offers to download when it builds."
-            + (" F1 changes that restart the game close it under Proton instead, so start it again."
-               if host == "linux" else "")
-        ),
-    )
-    for host, recipe in NVIDIA_RECIPES.items()
+    for host, recipe in VICTORY_NVIDIA_RECIPES.items()
 }
 
 
@@ -1476,7 +1456,7 @@ WHIPLASH_NVIDIA_RECIPES = {
         choices=WHIPLASH_CHOICES,
         menu_keys=WHIPLASH_MENU_KEYS,
     )
-    for host, recipe in NVIDIA_RECIPES.items()
+    for host, recipe in VICTORY_NVIDIA_RECIPES.items()
 }
 
 # Whiplash AMD runs as `victory run <exe> --console <profile> --execute` with the switches the team's scripts/play.ps1
@@ -1554,16 +1534,6 @@ PROJECTS = (
         accent="#f792b8",
     ),
     Project(
-        key="victory",
-        name="Victory",
-        description="Xbox Series compatibility layer with a Direct3D 12 backend.",
-        repository="https://github.com/Marvisak/VIctory",
-        setup_url="https://rustup.rs/",
-        recipes=VICTORY_RECIPES,
-        game_input="file",
-        accent="#ffab83",
-    ),
-    Project(
         key="tuxbox",
         name="TuxBox",
         description="Xbox Series compatibility layer with its own game runner and shader preparation.",
@@ -1572,26 +1542,6 @@ PROJECTS = (
         recipes=TUXBOX_RECIPES,
         game_input="either",
         accent="#80d8c8",
-    ),
-    Project(
-        key="hyphennn",
-        name="victory-fork",
-        description="VIctory-NVIDIA based fork running the title's ray tracing on the card's RTX cores.",
-        repository=VICTORY_FORK_REPOSITORY,
-        setup_url=f"{VICTORY_FORK_REPOSITORY}#readme",
-        recipes=VICTORY_FORK_RECIPES,
-        game_input="file",
-        accent="#b9a3f8",
-    ),
-    Project(
-        key="dexnom",
-        name="DexNom Runtime",
-        description="Victory fork for AMD Radeon with experimental ray tracing and FSR 4 at 4K (marked outdated upstream).",
-        repository=DEXNOM_REPOSITORY,
-        setup_url=f"{DEXNOM_REPOSITORY}#run-it-on-your-pc",
-        recipes=DEXNOM_RECIPES,
-        game_input="file",
-        accent="#fa9690",
     ),
     Project(
         key="cool_fox",
@@ -1605,16 +1555,6 @@ PROJECTS = (
         accent="#fbc590",
     ),
     Project(
-        key="scarlett_3070",
-        name="Scarlett 3070",
-        description="Victory fork tuned for 8 GB NVIDIA cards such as the RTX 3070.",
-        repository=SCARLETT_REPOSITORY,
-        setup_url=f"{SCARLETT_REPOSITORY}#build-and-run-quick-start",
-        recipes=SCARLETT_RECIPES,
-        game_input="file",
-        accent="#9fe0a8",
-    ),
-    Project(
         key="foxhound",
         name="foxhound",
         description="The Victory fork VIctory-NVIDIA comes from, tuned for NVIDIA RTX: DLSS, frame generation, native 1440p.",
@@ -1626,11 +1566,12 @@ PROJECTS = (
     ),
     Project(
         key="nvidia",
-        name="VIctory-NVIDIA",
-        description="Victory fork for NVIDIA RTX cards with DLSS, frame generation and the title's ray tracing.",
-        repository=NVIDIA_REPOSITORY,
-        setup_url=f"{NVIDIA_REPOSITORY}#quick-start-how-to-run-it",
+        name="Darner",
+        description="VIctory-NVIDIA, renamed: for NVIDIA RTX cards with DLSS, frame generation and the title's ray tracing.",
+        repository=DARNER_REPOSITORY,
+        setup_url=f"{DARNER_REPOSITORY}#quick-start-how-to-run-it",
         recipes=NVIDIA_RECIPES,
+        previous_repositories=("https://github.com/trustno1-coder/VIctory-NVIDIA",),
         game_input="file",
         accent="#7fd36b",
     ),
@@ -1653,6 +1594,17 @@ PROJECTS = (
         recipes=XMEM_RECIPES,
         game_input="either",
         accent="#ff8f7a",
+    ),
+    Project(
+        key="razda4a",
+        name="RAZDA4A ENGINE",
+        description="Victory fork for AMD Radeon RDNA2 and newer on 16 GB PCs, with FSR and FSR 3 frame generation.",
+        repository=RAZDA4A_REPOSITORY,
+        setup_url=f"{RAZDA4A_REPOSITORY}/tree/dev#quick-start",
+        recipes=RAZDA4A_RECIPES,
+        branch="dev",
+        game_input="file",
+        accent="#e8505b",
     ),
     Project(
         key="miranda",

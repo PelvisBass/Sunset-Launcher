@@ -1,7 +1,8 @@
 """Write src/sunset_launcher/f1_menus.py from the F1 menus of the VIctory-NVIDIA family.
 
-Each fork's in-game F1 menu lists its rows in crates/victory-gpu/src/host/menu.rs (`ITEMS`), with what each row
-says about itself (`about_item`), and its `victory play` starts from the switches in apps/victory/src/play.rs
+Each fork's in-game F1 menu lists its rows in crates/<name>-gpu/src/host/menu.rs (`ITEMS`), with what each row
+says about itself (`about_item`), and its `play` starts from the switches in apps/<name>/src/play.rs (<name>: victory,
+or darner for VIctory-NVIDIA since its rename, whose switches begin DARNER_)
 (`SETTINGS`). The launcher offers every row as a game setting, so this reads them from a checkout of each fork:
 
     python3 scripts/sync_f1_menus.py nvidia=<checkout> tuff=<checkout> ...
@@ -24,8 +25,10 @@ OUTPUT = ROOT / "src" / "sunset_launcher" / "f1_menus.py"
 CAPITALS = {
     "AMD", "BC", "BVH", "CPU", "CPUS", "DLAA", "DLSS", "DXGI", "FG", "FPS", "FSR", "GB", "GPU", "HDR", "HDR10", "HW",
     "ID", "IME", "KB", "MB", "MFG", "MNK", "NR", "NVIDIA", "PC", "PCS", "RAM", "RR", "RT", "RTX", "SDR", "SL", "UI",
-    "VRAM", "XBOX", "TV", "UAV", "WC", "OSD", "HUD", "API", "LOD", "BCPACK", "ESC", "PIX",
+    "VRAM", "XBOX", "TV", "UAV", "WC", "OSD", "HUD", "API", "LOD", "BCPACK", "ESC", "PIX", "NIS",
 }
+# A switch's name: VIctory's forks begin them VICTORY_, Darner DARNER_.
+SWITCH = r"(?:VICTORY|DARNER)_[A-Z0-9_]+"
 NAMES = {
     "ENGLISH": "English", "WINDOWS": "Windows", "DUALSENSE": "DualSense", "MICROSOFT": "Microsoft",
     "STREAMLINE": "Streamline", "SERIES": "Series", "GEFORCE": "GeForce", "XBOX": "Xbox", "STEAM": "Steam",
@@ -94,9 +97,19 @@ def _block(source: str, start: str) -> str:
 
 
 def read_fork(checkout: Path) -> dict:
-    menu = (checkout / "crates/victory-gpu/src/host/menu.rs").read_text(encoding="utf-8")
-    play = (checkout / "apps/victory/src/play.rs").read_text(encoding="utf-8")
-    names = dict(re.findall(r'^(?:pub\(crate\) )?const ([A-Z_0-9]+): &str = "(VICTORY_[A-Z0-9_]+)";', menu, re.M))
+    name = next(n for n in ("victory", "darner") if (checkout / "apps" / n / "src/play.rs").is_file())
+    menu = (checkout / f"crates/{name}-gpu/src/host/menu.rs").read_text(encoding="utf-8")
+    play = (checkout / f"apps/{name}/src/play.rs").read_text(encoding="utf-8")
+    names = dict(re.findall(rf'^(?:pub\(crate\) )?const ([A-Z_0-9]+): &str = "({SWITCH})";', menu, re.M))
+    # A constant naming another module's (`const SHARPEN: &str = crate::sharpen::SWITCH;`).
+    source = checkout / f"crates/{name}-gpu/src"
+    for constant, module, other in re.findall(r"^const ([A-Z_0-9]+): &str = crate::([a-z_:]+)::([A-Z_0-9]+);", menu, re.M):
+        path = source.joinpath(*module.split("::"))
+        for candidate in (path.with_suffix(".rs"), path / "mod.rs"):
+            if candidate.is_file() and (found := re.search(
+                    rf'const {other}: &str = "({SWITCH})";', candidate.read_text(encoding="utf-8"))):
+                names[constant] = found.group(1)
+                break
     value_sets = {
         name: _pairs(body) for name, body in re.findall(r"^const ([A-Z_0-9]+): &\[\(&str, &str\)\] = &(\[.*?\]);", menu, re.M | re.S)
     }
@@ -106,14 +119,14 @@ def read_fork(checkout: Path) -> dict:
     if "fn about_item" in menu:
         body = menu[menu.index("fn about_item"):]
         body = body[:body.index("\n}\n")]
-        for key, lines in re.findall(r'^\s*("VICTORY_[A-Z0-9_]+"|[A-Z_0-9]+)\s*=>\s*(\[.*?\]),', body, re.M | re.S):
+        for key, lines in re.findall(rf'^\s*("{SWITCH}"|[A-Z_0-9]+)\s*=>\s*(\[.*?\]),', body, re.M | re.S):
             var = key.strip('"') if key.startswith('"') else names.get(key, key)
             about[var] = " ".join(s for s in _strings(lines) if s)
 
     rows = []
     items = _uncommented(_block(menu, "const ITEMS"))
     for match in re.finditer(
-        r'(#\[cfg[^\]]*\]\s*)?Item\s*\{\s*var:\s*("VICTORY_[A-Z0-9_]+"|[A-Z_0-9]+),\s*label:\s*"([^"]*)",\s*'
+        rf'(#\[cfg[^\]]*\]\s*)?Item\s*\{{\s*var:\s*("{SWITCH}"|[A-Z_0-9]+),\s*label:\s*"([^"]*)",\s*'
         r'values:\s*(.*?),\s*live:\s*(?:true|false),?\s*\}', items, re.S,
     ):
         # A row only some builds have (a feature) is left out.
@@ -142,7 +155,7 @@ def main(argv: list[str]) -> None:
         menus[name] = read_fork(Path(path))
     with OUTPUT.open("w", encoding="utf-8") as out:
         out.write('"""The F1 menu rows of the VIctory-NVIDIA family, read from each fork by scripts/sync_f1_menus.py.\n\n')
-        out.write("Each row: the switch it saves, its label, its values as (value, label), the value `victory play` starts\n")
+        out.write("Each row: the switch it saves, its label, its values as (value, label), the value `play` starts\n")
         out.write('with ("" when it sets none), and what the menu says about it. Generated: run the script again to update.\n"""\n\n')
         out.write("MENUS = {\n")
         for name in sorted(menus):

@@ -44,14 +44,13 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton", "managed", "proton", "proton", "proton", "proton"],
+                ["proton", "managed", "proton", "proton", "proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
                 {project.key: recipe_for(project) and recipe_for(project).runtime for project in PROJECTS},
-                {"xcl": "native", "victory": "native", "tuxbox": None, "hyphennn": "native",
-                 "dexnom": "native", "cool_fox": "native", "scarlett_3070": "native", "foxhound": "native", "nvidia": "native",
-                 "tuff": "native", "xmem": None,
+                {"xcl": "native", "tuxbox": None, "cool_fox": "native", "foxhound": "native", "nvidia": "native",
+                 "tuff": "native", "xmem": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -119,25 +118,17 @@ class RecipeTests(unittest.TestCase):
             for project in PROJECTS if any(recipe.warmup for recipe in project.recipes.values())
         }
         self.assertEqual(kinds, {
-            "xcl": {"total"}, "victory": {"file"}, "tuxbox": {"none"}, "hyphennn": {"count"}, "dexnom": {"count"},
-            "cool_fox": {"count"},
-            "scarlett_3070": {"count"}, "foxhound": {"count"}, "nvidia": {"count"}, "tuff": {"count"},
+            "xcl": {"total"}, "tuxbox": {"none"}, "cool_fox": {"count"}, "foxhound": {"count"}, "nvidia": {"count"},
+            "tuff": {"count"}, "razda4a": {"count"},
             "xmem": {"count"}, "miranda": {"count"}, "nvidia_rt": {"count"}, "whiplash_nvidia": {"count"}, "whiplash_amd": {"count"},
         })
         values = {"artifact": "layer.exe", "game": "Game.exe", "game_dir": "Games", "venv_python": "python"}
         self.assertEqual(expand_command(recipe_for_host("xcl", "linux").warmup, values),
                          ["layer.exe", "shaders", "Games", "--precompile", "--pipelines"])
-        self.assertEqual(expand_command(recipe_for_host("victory", "windows").warmup, values, ["--jobs", "4"]),
-                         ["layer.exe", "translate", "Games", "--cache", "--jobs", "4"])
+        self.assertEqual(expand_command(recipe_for_host("razda4a", "windows").warmup, values, ["--jobs", "4"]),
+                         ["layer.exe", "shaders", "Games", "--jobs", "4"])
         self.assertEqual(expand_command(recipe_for_host("tuxbox", "linux").warmup, values),
                          ["python", "tuxbox.py", "run", "--prepare-only", "Game.exe"])
-        self.assertEqual(expand_command(recipe_for_host("dexnom", "windows").warmup, values, ["--jobs", "4"]),
-                         ["layer.exe", "warm", "Games", "--jobs", "4"])
-        # victory-fork's Build-Shaders.cmd: `victory warm` with the options play gets.
-        fork = recipe_for_host("hyphennn", "linux")
-        self.assertEqual(expand_command(fork.warmup_pipelines, values, ["--res", "4k"]),
-                         ["layer.exe", "warm", "Game.exe", "--res", "4k"])
-        self.assertTrue(fork.warmup_pipelines_choices)
 
     def test_game_settings_are_well_formed(self):
         for project in PROJECTS:
@@ -156,6 +147,29 @@ class RecipeTests(unittest.TestCase):
                                    for key, _ in option.settings if key in recipe.menu_keys}
                         self.assertTrue(written <= set(recipe.menu_keys))
 
+    def test_razda4a_builds_its_source_branch_with_its_launchers_settings(self):
+        project = next(project for project in PROJECTS if project.key == "razda4a")
+        self.assertEqual((project.repository, project.branch), ("https://github.com/crossducking/RAZDA4A-ENGINE", "dev"))
+        for host, recipe in project.recipes.items():
+            with self.subTest(host=host):
+                self.assertTrue(recipe.fidelityfx)
+                self.assertEqual(recipe.artifact.rsplit("/", 1)[-1], "victory.exe")
+                env = dict(recipe.launch_env)
+                self.assertEqual(len(env), len(recipe.launch_env), "a setting is listed twice")
+                self.assertEqual((env["VICTORY_FSR_PC"], env["VICTORY_THIN_THREADS"], env["VICTORY_FILE_PHYSICAL"]),
+                                 ("1", "5", "0"))
+                choices = {choice.key: choice for choice in recipe.choices}
+                # Safe mode carries its own switches; frame generation comes last, so it sets frames ahead to 1.
+                self.assertEqual(dict(choices["profile"].option("safe").settings)["VICTORY_FILE_PHYSICAL"], "1")
+                self.assertEqual(recipe.choices[-1].key, "framegen")
+                self.assertEqual(dict(choices["framegen"].option("on").settings)["VICTORY_SUBMIT_FRAMES"], "1")
+                # Each setting's first value is the one the launch script sets.
+                for choice in recipe.choices:
+                    if choice.key in ("profile", "framegen"):  # Upstream's own sets of switches
+                        continue
+                    for key, value in (item for option in choice.options[1:] for item in option.settings):
+                        self.assertNotEqual(env.get(key), value, (choice.key, key))
+
     def test_cool_fox_uses_the_mirror_and_moves_old_checkouts(self):
         cool_fox = next(project for project in PROJECTS if project.key == "cool_fox")
         self.assertEqual(cool_fox.repository, "https://github.com/DoubleGhosty/cool_fox")
@@ -165,13 +179,12 @@ class RecipeTests(unittest.TestCase):
     def test_console_choices_per_layer(self):
         modes = {project.key: {recipe.console_modes for recipe in project.recipes.values()} for project in PROJECTS}
         self.assertEqual(modes["xcl"], {("auto", "series-x", "series-s")})
-        self.assertEqual(modes["scarlett_3070"], {("series-s", "series-x")})
+        self.assertEqual(modes["razda4a"], {("series-s", "series-x")})  # Its launchers start Series S
         self.assertEqual(modes["tuxbox"], {()})
         self.assertEqual(modes["nvidia_rt"], {()})  # The in-game F1 menu picks the console
         self.assertEqual(modes["nvidia"], {()})
         self.assertEqual(modes["tuff"], {()})
-        self.assertEqual(modes["hyphennn"], {()})
-        for key in ("victory", "dexnom", "cool_fox"):
+        for key in ("cool_fox", "whiplash_amd"):
             self.assertEqual(modes[key], {("series-x", "series-s")}, key)
         xcl = recipe_for_host("xcl", "windows")
         self.assertEqual((xcl.console_env, dict(xcl.console_env_values)),
@@ -183,11 +196,8 @@ class RecipeTests(unittest.TestCase):
         options = ["--flag", "value"]
         expected = {
             "xcl": ["layer.exe", "run", "Game.exe", "--flag", "value"],
-            "victory": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
-            "hyphennn": ["layer.exe", "play", "Game.exe", "--flag", "value"],
-            "dexnom": ["layer.exe", "run", "Game.exe", "--execute", "--console", "series-s", "--unimplemented", "trap", "--flag", "value"],
             "cool_fox": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
-            "scarlett_3070": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
+            "razda4a": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
             "foxhound": ["layer.exe", "run", "Game.exe", "--execute", "--flag", "value"],
             "nvidia": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "tuff": ["layer.exe", "play", "Game.exe", "--flag", "value"],
@@ -232,28 +242,6 @@ class RecipeTests(unittest.TestCase):
                 self.assertEqual(dict(preset.options[3].settings)["VICTORY_OUTPUT"], "1280x720")
                 self.assertEqual(dict(recipe.launch_paths), {"VICTORY_CACHE_DIR": "cache", "VICTORY_DATA_DIR": "data"})
 
-    def test_scarlett_3070_uses_its_launcher_settings(self):
-        project = next(project for project in PROJECTS if project.key == "scarlett_3070")
-        self.assertEqual(project.repository, "https://github.com/Yaekai/victory-scarlett-3070")
-        self.assertTrue(project.setup_url.startswith(project.repository))
-        for host, target in (("linux", "x86_64-pc-windows-msvc/"), ("windows", "")):
-            with self.subTest(host=host):
-                recipe = project.recipes[host]
-                self.assertEqual(recipe.artifact, f"target/{target}release/victory.exe")
-                self.assertIn("--locked", recipe.steps[0].command)
-                self.assertEqual(recipe.warmup[1], "shaders")
-                env = dict(recipe.launch_env)
-                self.assertEqual(len(env), len(recipe.launch_env), "a setting is listed twice")
-                # play-3070.ps1's parameters are game settings, its defaults first.
-                defaults = {key: value for choice in recipe.choices for key, value in choice.options[0].settings}
-                self.assertEqual((defaults["VICTORY_TEXTURE_MIP_DROP"], defaults["VICTORY_CARD_BUFFERS_MB"],
-                                  defaults["VICTORY_CARD_WINDOWS_MB"], defaults["VICTORY_AMBIENT"]), ("1", "1024", "512", "0.8"))
-                self.assertFalse(set(defaults) & set(env), "a parameter is also a fixed setting")
-                self.assertEqual(env["VICTORY_LEAVE_OUT"], "02384a60fda6f2d0,5dc3b25986622949,6f225b641c5b0708")
-                self.assertNotIn("VICTORY_GAME_DIR", env)
-                lighting = next(choice for choice in recipe.choices if choice.key == "lighting")
-                self.assertEqual(dict(lighting.option("rt").settings), {"VICTORY_BVH_BUILDER": "1"})
-                self.assertEqual(dict(recipe.launch_paths), {"VICTORY_CACHE_DIR": "cache", "VICTORY_DATA_DIR": "data"})
 
 
 class BundleHostTests(unittest.TestCase):
@@ -534,52 +522,66 @@ class LibraryTests(unittest.TestCase):
             self.assertNotIn("--res", command)
             self.assertEqual((env["VICTORY_RT_NATIVE"], env["VICTORY_PIPELINE_SLOW_WORKERS"]), ("1", "8"))
 
-    def test_original_nvidia_fork_takes_its_own_play_options_and_ray_tracing(self):
+    def test_darner_takes_its_own_play_options_and_ray_tracing_under_its_new_names(self):
         project = next(project for project in PROJECTS if project.key == "nvidia")
-        self.assertEqual(project.repository, "https://github.com/trustno1-coder/VIctory-NVIDIA")
+        # VIctory-NVIDIA, renamed Darner and moved to Codeberg; checkouts of the old address follow it.
+        self.assertEqual((project.name, project.repository), ("Darner", "https://codeberg.org/TrustNo1-Coder/Darner"))
+        self.assertIn("https://github.com/trustno1-coder/VIctory-NVIDIA", project.previous_repositories)
         runner = Runner(self.output.append)
         local = self.root / "LocalAppData"
-        menu = local / "victory" / "victory-settings.txt"
+        menu = local / "darner" / "darner-settings.txt"
         menu.parent.mkdir(parents=True)
-        menu.write_bytes(b"VICTORY_MENU_S_RES=360\r\nVICTORY_MENU_FG_TYPE=fsr\r\nVICTORY_BVH_BUILDER=\r\nVICTORY_PANEL=1\r\n")
+        menu.write_bytes(b"DARNER_MENU_S_RES=360\r\nDARNER_MENU_FG_TYPE=fsr\r\nDARNER_BVH_BUILDER=\r\nDARNER_PANEL=1\r\n")
         # F1 rows beyond play's options: one turned off (unset, which only the menu's file can say), one menu-only.
-        choices = {"console": "series-s", "dlss": "ultraperformance", "framegen": "ready", "rt": "on", "window": "full",
-                   "fg_type": "fsr4", "early_depth": "unset", "menu_s_res": "540", "panel": "1"}
+        choices = {"console": "series-s", "dlss": "ultraperformance", "framegen": "ready", "rt": "hardware",
+                   "window": "full", "fg_type": "fsr4", "early_depth": "unset", "menu_s_res": "540", "panel": "1",
+                   "sharpen": "0.5"}
         with (
             patch.object(sys, "platform", "win32"),
             patch.dict(os.environ, {"LOCALAPPDATA": str(local)}),
             patch.object(self.library, "revision", return_value="fixture"),
             patch.object(runner, "run") as run,
         ):
-            self.library.launch(project, str(self.game), None, runner, choices=choices)
-            command = run.call_args.args[0]
+            self.library.launch(project, str(self.game), None, runner, choices=choices,
+                                options="DARNER_LOG=debug VICTORY_LEGACY=1")
+            command, env = run.call_args.args[0], run.call_args.kwargs["env"]
             settings = [command[index + 1] for index, part in enumerate(command) if part == "--set"]
             for expected in (["--series-s"], ["--res", "1440"], ["--dlss", "ultraperformance"], ["--fps", "1000"],
                              ["--framegen-ready"]):
                 self.assertTrue(any(command[i:i + len(expected)] == expected for i in range(len(command))), expected)
-            self.assertFalse(any(setting.startswith("VICTORY_RT_NATIVE") for setting in settings))
             self.assertEqual(command[command.index("--fg-type") + 1], "fsr4")
-            # Every F1 row is a game setting now: the menu's file holds the picks, in the menu's own form.
+            # Its own switches go as --set; others (an old name here) stay in the environment.
+            self.assertEqual(settings, ["DARNER_LOG=debug"])
+            self.assertEqual(env["VICTORY_LEGACY"], "1")
+            # Every F1 row is a game setting: the menu's file holds the picks, in the menu's own form.
             self.assertEqual(menu.read_bytes().split(b"\r\n")[:-1], [
-                b"VICTORY_FULLSCREEN=1", b"VICTORY_BVH_BUILDER=1", b"VICTORY_PANEL=1", b"VICTORY_MENU_S_RES=540",
-                b"VICTORY_EARLY_DEPTH=",
+                b"DARNER_FULLSCREEN=1", b"DARNER_HW_RT=1", b"DARNER_MENU_S_RES=540", b"DARNER_PANEL=1",
+                b"DARNER_SHARPEN=0.5", b"DARNER_EARLY_DEPTH=",
             ])
-            self.assertFalse(any(setting.startswith(("VICTORY_EARLY_DEPTH", "VICTORY_BVH_BUILDER")) for setting in settings))
             rows = {choice.key: choice for choice in project.recipes["windows"].choices}
             # The menu's own words; the first option is what play starts with.
             self.assertEqual(rows["early_depth"].label, "Early depth test")
             self.assertEqual(rows["early_depth"].options[0].settings, ())
-            self.assertNotIn("menu_dlss", rows)  # play's --dlss stands for that row
+            self.assertEqual(rows["menu_s_res"].label, "Series S resolution")
+            for row in ("menu_dlss", "menu_rt", "menu_preset", "menu_page"):  # play options or launcher choices
+                self.assertNotIn(row, rows)
 
             self.library.launch(project, str(self.game), None, runner, choices={})
             command = run.call_args.args[0]
             self.assertNotIn("--framegen-ready", command)
             self.assertNotIn("--set", command)
-        linux = project.recipes["linux"]
-        self.assertEqual(dict(linux.run_env)["VICTORY_WINDOWS_BUILD"], "22631")
-        # The first start's shader preload runs inside victory.exe, so nothing turns it off under Proton.
-        self.assertNotIn("VICTORY_WARMUP_RESTART", dict(linux.launch_env))
+        recipes = project.recipes
+        self.assertTrue(all(key.startswith("DARNER_") for recipe in recipes.values() for choice in recipe.choices
+                            for option in choice.options for key, _ in option.settings))
+        self.assertTrue(all(recipe.artifact.endswith("/darner.exe") and recipe.steps[0].command[-1] == "darner"
+                            for recipe in recipes.values()))
+        linux = recipes["linux"]
+        self.assertEqual(dict(linux.run_env)["DARNER_WINDOWS_BUILD"], "22631")
+        self.assertEqual(dict(linux.launch_paths), {"DARNER_CACHE_DIR": "cache", "DARNER_DATA_DIR": "data"})
         self.assertTrue(linux.streamline and linux.native_d3dcompiler)
+        # The forks built on VIctory-NVIDIA keep its names.
+        tuff = next(project for project in PROJECTS if project.key == "tuff").recipes["linux"]
+        self.assertEqual((tuff.setting_prefix, tuff.menu_file), ("VICTORY_", "victory/victory-settings.txt"))
 
     def test_tuff_takes_its_recommended_pipeline_wait_and_async_compute(self):
         project = next(project for project in PROJECTS if project.key == "tuff")
@@ -725,7 +727,7 @@ class LibraryTests(unittest.TestCase):
         first, second = (call.kwargs["env"] for call in run.call_args_list)
         self.assertEqual(first["VICTORY_PIPELINE_SLOW_WORKERS"], second["VICTORY_PIPELINE_SLOW_WORKERS"])
         kinds = {project.key: bool(project.recipes[next(iter(project.recipes))].warmup_pipelines) for project in PROJECTS}
-        self.assertEqual([key for key, has in kinds.items() if has], ["hyphennn", "cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
+        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "foxhound", "nvidia", "tuff", "xmem", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
 
     def test_warm_up_runs_with_the_launch_environment_and_worker_count(self):
         revision = self.build()
@@ -819,6 +821,49 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.library.check_update(self.project, runner).status, "Up to date")
         self.assertEqual(self.git(source, "config", "--get", "remote.origin.url"), self.project.repository)
         self.assertTrue(any("moved to" in line for line in self.output))
+
+    def test_a_checkout_follows_a_moved_upstream_with_a_new_history_on_any_build(self):
+        old = self.build()
+        source = self.library.source(self.project)
+        old_address = self.project.repository
+        # The project moves (as VIctory-NVIDIA became Darner): a new repository whose history starts over, on a
+        # branch of another name, and a build output the move must not touch.
+        moved = self.root / "moved upstream"
+        shutil.copytree(self.origin, moved)
+        shutil.rmtree(moved / ".git")
+        self.git(moved, "init", "-q", "-b", "trunk")
+        self.git(moved, "config", "user.name", "Sunset Launcher Tests")
+        self.git(moved, "config", "user.email", "sunset-tests@example.invalid")
+        (moved / "game_runner.py").write_text("import sys\nprint('moved', sys.argv[1])\n", encoding="utf-8")
+        self.git(moved, "add", ".")
+        self.git(moved, "commit", "-qm", "First commit of the moved project")
+        new = self.git(moved, "rev-parse", "HEAD")
+        (source / "untracked.cache").write_text("kept", encoding="utf-8")
+        self.project = replace(self.project, repository=moved.as_uri(), previous_repositories=(old_address,))
+        # A plain build (no update asked) still moves: the old sources would not match the new recipe.
+        self.assertEqual(self.library.build(self.project, False, Runner(self.output.append)), new)
+        self.assertNotEqual(old, new)
+        self.assertEqual(self.git(source, "config", "--get", "remote.origin.url"), moved.as_uri())
+        self.assertEqual(self.git(source, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/trunk")
+        self.assertEqual((source / "untracked.cache").read_text(encoding="utf-8"), "kept")
+        self.assertTrue(any("Switching the checkout to origin/trunk" in line for line in self.output))
+        # Then updates fast-forward as usual.
+        (moved / "game_runner.py").write_text("import sys\nprint('later', sys.argv[1])\n", encoding="utf-8")
+        self.git(moved, "commit", "-qam", "Later")
+        self.assertEqual(self.build(update=True), self.git(moved, "rev-parse", "HEAD"))
+
+    def test_a_project_on_another_branch_is_cloned_and_updated_on_it(self):
+        self.git(self.origin, "checkout", "-q", "-b", "dev")
+        dev = self.commit_runner("dev")
+        self.git(self.origin, "checkout", "-q", "-")
+        self.commit_runner("default")
+        self.project = replace(self.project, branch="dev")
+        self.assertEqual(self.build(), dev)
+        source = self.library.source(self.project)
+        self.assertEqual(self.git(source, "rev-parse", "--abbrev-ref", "@{upstream}"), "origin/dev")
+        self.git(self.origin, "checkout", "-q", "dev")
+        later = self.commit_runner("later on dev")
+        self.assertEqual(self.build(update=True), later)
 
     def test_check_reports_new_upstream_commit_without_fetching_or_rebuilding(self):
         first = self.build()

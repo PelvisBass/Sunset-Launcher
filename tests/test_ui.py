@@ -62,7 +62,7 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertNotIn("tuxbox", window.rows)
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["xcl", "victory", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
+                                 ["xcl", "cool_fox", "foxhound", "nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
                 for key, row in window.rows.items():
                     row.click()
                     self.assertTrue(window.runtime_box.isHidden(), key)
@@ -85,17 +85,15 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(Path(directory), scan_runtime=False, check_updates_on_startup=False)
             try:
                 window.show()
-                window.rows["victory"].click()
-                self.assertTrue(window.preset.isHidden())  # Victory has no built-in settings
-                window.rows["scarlett_3070"].click()
+                window.rows["razda4a"].click()
                 self.assertFalse(window.preset.isHidden())
-                window.launch_options.setText("VICTORY_TEXTURE_MIP_DROP=0 -- --windowed")
+                window.launch_options.setText("VICTORY_PIPELINE_WORKERS=4 -- --windowed")
                 with patch.object(QDialog, "exec", capture):
                     window.preset.click()
                 title, text = shown[0]
-                self.assertEqual(title, "Scarlett 3070 preset")
-                self.assertIn("VICTORY_TEXTURE_MIP_DROP=0    (yours, preset 1)", text)
-                self.assertIn("VICTORY_CARD_BUFFERS_MB=1024", text)
+                self.assertEqual(title, "RAZDA4A ENGINE preset")
+                self.assertIn("VICTORY_PIPELINE_WORKERS=4    (yours, preset 2)", text)
+                self.assertIn("VICTORY_THIN_THREADS=5", text)
             finally:
                 window.close()
 
@@ -108,8 +106,6 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 window.show()
-                window.rows["victory"].click()
-                self.assertTrue(window.choices_section.isHidden())
                 window.rows["nvidia_rt"].click()
                 self.assertFalse(window.choices_section.isHidden())
                 self.assertTrue(window.console_mode_box.isHidden())
@@ -226,10 +222,10 @@ class DesktopTests(unittest.TestCase):
             for saved_mode in ("series-x", "series-s"):
                 window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
                 try:
-                    # Victory and Cool Fox default to Series X. Scarlett 3070 defaults to Series S.
-                    window.rows["scarlett_3070"].click()
+                    # Whiplash AMD and Cool Fox default to Series X. RAZDA4A ENGINE defaults to Series S.
+                    window.rows["razda4a"].click()
                     self.assertEqual(window.console_mode.currentData(), "series-s")
-                    window.rows["victory"].click()
+                    window.rows["whiplash_amd"].click()
                     self.assertFalse(window.console_mode_box.isHidden())
                     self.assertEqual(window.console_mode.currentData(), "series-x")
                     window.rows["cool_fox"].click()
@@ -273,7 +269,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 window.show()
                 self.app.processEvents()
-                for key in ("cool_fox", "xcl", "victory"):
+                for key in ("cool_fox", "xcl", "razda4a"):
                     window.rows[key].click()
                     self.app.processEvents()
                     self.assertGreaterEqual(window.console_mode.height(), window.console_mode.sizeHint().height(), key)
@@ -288,13 +284,13 @@ class DesktopTests(unittest.TestCase):
             settings = QSettings(str(data / "preferences.ini"), QSettings.Format.IniFormat)
             settings.setValue("project", "xcl")
             settings.setValue("game/xcl", str(data))
-            settings.setValue("game/victory", str(executable))
+            settings.setValue("game/cool_fox", str(executable))
             settings.sync()
 
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual(window.game.text(), str(executable))
-                window.rows["victory"].click()
+                window.rows["cool_fox"].click()
                 self.assertEqual(window.game.text(), str(executable))
             finally:
                 window.close()
@@ -346,14 +342,14 @@ class DesktopTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             data = Path(directory)
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
-            window.settings.setValue("projectOrder", ["victory", "retired", "victory", "xcl"])
+            window.settings.setValue("projectOrder", ["cool_fox", "retired", "cool_fox", "xcl"])
             window.close()
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["victory", "xcl", "tuxbox", "hyphennn", "dexnom", "cool_fox", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
-                window.project_list.move_row(window.rows["cool_fox"], 0)
-                window.project_list.move_row(window.rows["victory"], len(window.rows))
+                                 ["cool_fox", "xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
+                window.project_list.move_row(window.rows["xcl"], 0)
+                window.project_list.move_row(window.rows["cool_fox"], len(window.rows))
                 self.assertEqual(window.selected.key, "xcl")
             finally:
                 window.close()
@@ -361,7 +357,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["cool_fox", "xcl", "tuxbox", "hyphennn", "dexnom", "scarlett_3070", "foxhound", "nvidia", "tuff", "xmem", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd", "victory"])
+                                 ["xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd", "cool_fox"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
                     # The Whiplash layers come from a zip: a newer one is imported with their own Update.
@@ -374,15 +370,15 @@ class DesktopTests(unittest.TestCase):
 
         import sunset_launcher.ui as ui
 
-        gone = tuple(replace(project, upstream_unavailable="Gone from GitHub.") if project.key == "victory" else project
+        gone = tuple(replace(project, upstream_unavailable="Gone from GitHub.") if project.key == "cool_fox" else project
                      for project in ui.PROJECTS)
         with TemporaryDirectory() as directory, patch.object(sys, "platform", "win32"), patch.object(ui, "PROJECTS", gone):
             window = MainWindow(Path(directory), scan_runtime=False, check_updates_on_startup=False)
             try:
-                with patch.object(window.library, "revision", side_effect=lambda project: "a" * 40 if project.key == "victory" else None):
-                    window.rows["victory"].click()
+                with patch.object(window.library, "revision", side_effect=lambda project: "a" * 40 if project.key == "cool_fox" else None):
+                    window.rows["cool_fox"].click()
                     window.game.setText(str(Path(directory) / "game.exe"))
-                    self.assertEqual(window.rows["victory"].status.text(), "Upstream unavailable")
+                    self.assertEqual(window.rows["cool_fox"].status.text(), "Upstream unavailable")
                     self.assertFalse(window.repository.isEnabled())
                     self.assertFalse(window.update.isEnabled())
                     self.assertFalse(window.check_updates.isEnabled())
