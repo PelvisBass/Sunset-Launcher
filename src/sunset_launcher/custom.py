@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 from .catalog import Project
-from .detect import SKIPPED_DIRS, walk
+from .detect import walk
 
 FORMAT = 1
 
@@ -259,7 +259,7 @@ def review(root: Path, limit: int = 12) -> list[Finding]:
         findings.append(Finding("note", f"{len(binaries)} built programs or libraries come with the source, which cannot be "
                                 "read: " + ", ".join(binaries[:limit // 2]) + (" …" if len(binaries) > limit // 2 else "") + "."))
     if build_scripts:
-        findings.append(Finding("note", f"Code that runs while it builds: " + ", ".join(build_scripts[:limit])
+        findings.append(Finding("note", "Code that runs while it builds: " + ", ".join(build_scripts[:limit])
                                 + (f" and {len(build_scripts) - limit} more" if len(build_scripts) > limit else "") + "."))
     if (root / ".gitmodules").is_file():
         modules = re.findall(r"url\s*=\s*(\S+)", (root / ".gitmodules").read_text(encoding="utf-8", errors="replace"))
@@ -269,6 +269,6 @@ def review(root: Path, limit: int = 12) -> list[Finding]:
 
 
 __all__ = [
-    "Finding", "Saved", "SKIPPED_DIRS", "from_data", "load", "path_for", "project_from_data", "read", "remove",
+    "Finding", "Saved", "from_data", "load", "path_for", "project_from_data", "read", "remove",
     "review", "save", "to_data",
 ]
