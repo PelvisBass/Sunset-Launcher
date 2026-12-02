@@ -1085,7 +1085,7 @@ class MainWindow(QMainWindow):
         mode_layout.addWidget(self.console_mode)
         layout.addWidget(self.console_mode_box)
 
-        # A layer's own game settings, such as VIctory-NVIDIA-RT's DLSS and ray tracing.
+        # A layer's own game settings, such as Broadside-RT's DLSS and ray tracing.
         self.choices_box = QWidget()
         self.choices_grid = QGridLayout(self.choices_box)
         self.choices_grid.setContentsMargins(0, 2, 0, 4)
@@ -1620,7 +1620,7 @@ class MainWindow(QMainWindow):
         box.setText("Download NVIDIA's DLSS files?")
         box.setInformativeText(
             "DLSS and DLSS frame generation need NVIDIA Streamline 2.14.16: 8 files, about 70 MB, from NVIDIA's own "
-            "GitHub release, and VIctory-NVIDIA-RT's Ray Reconstruction 2 more, about 46 MB. They are NVIDIA's files under NVIDIA's license, which is saved beside them, and each is "
+            "GitHub release, and Broadside-RT's Ray Reconstruction 2 more, about 46 MB. They are NVIDIA's files under NVIDIA's license, which is saved beside them, and each is "
             "checked against the copy the launcher was tested with.\n\n"
             "Without them the game runs with its own upscaling and no frame generation."
         )

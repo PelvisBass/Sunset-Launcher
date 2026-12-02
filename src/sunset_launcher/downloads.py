@@ -89,7 +89,7 @@ STREAMLINE = Archive(
     ),
 )
 
-# DLSS Ray Reconstruction's two files, from the same release into the same folder. VIctory-NVIDIA-RT loads them
+# DLSS Ray Reconstruction's two files, from the same release into the same folder. Broadside-RT loads them
 # when Ray Reconstruction is on, and only from the folder VICTORY_STREAMLINE_DIR names, which is this one.
 STREAMLINE_RR = Archive(
     label="NVIDIA DLSS Ray Reconstruction 2.14.16",

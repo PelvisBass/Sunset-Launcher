@@ -170,6 +170,12 @@ class RecipeTests(unittest.TestCase):
                     for key, value in (item for option in choice.options[1:] for item in option.settings):
                         self.assertNotEqual(env.get(key), value, (choice.key, key))
 
+    def test_broadside_rt_is_the_renamed_rt_fork_and_old_checkouts_follow(self):
+        project = next(project for project in PROJECTS if project.key == "nvidia_rt")
+        self.assertEqual((project.name, project.repository), ("Broadside-RT", "https://github.com/Kemerd/Broadside-RT"))
+        self.assertIn("https://github.com/Kemerd/VIctory-NVIDIA-RT", project.previous_repositories)
+        self.assertTrue(project.setup_url.startswith(project.repository))
+
     def test_cool_fox_uses_the_mirror_and_moves_old_checkouts(self):
         cool_fox = next(project for project in PROJECTS if project.key == "cool_fox")
         self.assertEqual(cool_fox.repository, "https://github.com/DoubleGhosty/cool_fox")

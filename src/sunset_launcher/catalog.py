@@ -499,7 +499,8 @@ COOL_FOX_RECIPES = {
 }
 
 
-NVIDIA_RT_REPOSITORY = "https://github.com/Kemerd/VIctory-NVIDIA-RT"
+# Broadside-RT, called VIctory-NVIDIA-RT until its repository was renamed (same history).
+NVIDIA_RT_REPOSITORY = "https://github.com/Kemerd/Broadside-RT"
 # PLAY.cmd only builds `victory.exe play` arguments, so the launcher runs `play` itself. `play` sets its own
 # switches and drops other VICTORY_* variables, so the preset goes in as --set. Resolution, DLSS, frame
 # generation, HDR and the console are left to the in-game F1 menu, which saves them.
@@ -682,7 +683,7 @@ NVIDIA_RT_LAUNCH_ENV = (("VICTORY_PIPELINE_SAMPLER_TABLE", "1"),)
 NVIDIA_RT_RECIPES = {
     host: replace(
         recipe,
-        steps=(replace(recipe.steps[0], label="Build VIctory-NVIDIA-RT"),),
+        steps=(replace(recipe.steps[0], label="Build Broadside-RT"),),
         command=("{artifact}", "play", "{game}", "{options}"),
         settings_arg="--set",
         streamline=True,
@@ -716,7 +717,7 @@ NVIDIA_RT_RECIPES = {
 }
 
 
-# The fork VIctory-NVIDIA-RT comes from. Its `victory play` (what a double click on victory.exe runs) sets its own
+# The fork Broadside-RT comes from. Its `victory play` (what a double click on victory.exe runs) sets its own
 # switches and clears other VICTORY_* variables, so settings go in as --set as for the RT fork. The F1 menu's saved
 # console, picture, DLSS, frame generation, frame cap, window and ray tracing win over play's options, so the
 # launcher clears them before each start. Every other row of the F1 menu follows them.
@@ -772,7 +773,7 @@ VICTORY_NVIDIA_RECIPES = {
         settings_arg="--set",
         streamline=True,
         launch_paths=(("VICTORY_CACHE_DIR", "cache"), ("VICTORY_DATA_DIR", "data")),
-        # As for VIctory-NVIDIA-RT: a Windows 11 build so `play` does not offer Windows 10's Direct3D runtime, and
+        # As for Broadside-RT: a Windows 11 build so `play` does not offer Windows 10's Direct3D runtime, and
         # Streamline's per-frame Reflex Sync errors, which Proton's NVAPI cannot answer, kept out of the log.
         run_env=(("VICTORY_WINDOWS_BUILD", "22631"), ("VICTORY_LOG", "info,streamline=off")) if host == "linux" else (),
         **FORK_WARMUP,
@@ -1618,9 +1619,10 @@ PROJECTS = (
     ),
     Project(
         key="nvidia_rt",
-        name="VIctory-NVIDIA-RT",
-        description="VIctory-NVIDIA fork with faster rendering, 32:9 and HDR10, and work toward the title's ray tracing.",
+        name="Broadside-RT",
+        description="VIctory-NVIDIA fork (formerly VIctory-NVIDIA-RT) with faster rendering, 32:9, HDR10 and ray tracing on the RTX cores.",
         repository=NVIDIA_RT_REPOSITORY,
+        previous_repositories=("https://github.com/Kemerd/VIctory-NVIDIA-RT",),
         setup_url=f"{NVIDIA_RT_REPOSITORY}#the-launcher-playcmd",
         recipes=NVIDIA_RT_RECIPES,
         game_input="file",
