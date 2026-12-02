@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from sunset_launcher.backend import Library, OperationError, UpdateCheck, recipe_for
 from sunset_launcher.catalog import PROJECTS
-from sunset_launcher.ui import MainWindow
+from sunset_launcher.ui import MainWindow, available_projects
 
 
 class StartupUpdateTests(unittest.TestCase):
@@ -38,7 +38,8 @@ class StartupUpdateTests(unittest.TestCase):
             watchdog.stop()
 
     def test_startup_checks_built_projects_once_without_rotating_logs(self):
-        first, second, *_ = PROJECTS
+        # Two layers this host can build (TuxBox, second in the catalog, is Linux only).
+        first, second, *_ = available_projects()
         latest = "b" * 40
         with TemporaryDirectory() as directory:
             data = Path(directory)

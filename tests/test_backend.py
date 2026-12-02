@@ -829,8 +829,8 @@ class LibraryTests(unittest.TestCase):
         # The project moves (as VIctory-NVIDIA became Darner): a new repository whose history starts over, on a
         # branch of another name, and a build output the move must not touch.
         moved = self.root / "moved upstream"
-        shutil.copytree(self.origin, moved)
-        shutil.rmtree(moved / ".git")
+        # The files without their history (Windows keeps Git's objects read-only, so they are not copied to delete).
+        shutil.copytree(self.origin, moved, ignore=shutil.ignore_patterns(".git"))
         self.git(moved, "init", "-q", "-b", "trunk")
         self.git(moved, "config", "user.name", "Sunset Launcher Tests")
         self.git(moved, "config", "user.email", "sunset-tests@example.invalid")
