@@ -183,7 +183,9 @@ def windows_target(root: Path, sources_text: str, package: CargoPackage) -> str:
         return "x86_64-pc-windows-gnu"
     workspace = _read(root / "Cargo.toml") + package.text
     if re.search(r'^\s*(windows|windows-sys|winapi)\s*=', workspace, re.M) or "#[cfg(windows)]" in sources_text:
-        return "x86_64-pc-windows-msvc"
+        # A Windows program that pins no toolchain cross-builds from Linux with MinGW, which also builds C dependencies
+        # written for GCC (XCL's libudis86 fails under cargo-xwin's clang-cl). One that pins MSVC gets cargo-xwin above.
+        return "x86_64-pc-windows-gnu"
     return ""
 
 
@@ -668,6 +670,16 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
     package_sources = {path: text for path, text in sources.items() if package.folder in path.parents}
     joined = "\n".join(sources.values())
     target = windows_target(root, joined, package)
+    toolchain = _read(root / "rust-toolchain.toml") + _read(root / "rust-toolchain") + _read(root / ".cargo/config.toml")
+    # No pinned target: the build adds the one picked to the active toolchain itself.
+    unpinned = bool(target) and "windows-" not in toolchain
+    if unpinned:
+        guesses.append(
+            f"It pins no Windows target, so on Linux it cross-builds for {target} with MinGW-w64, which must be "
+            "installed. The first build step adds that target to your Rust toolchain. If it needs MSVC instead, use "
+            "cargo xwin build --target x86_64-pc-windows-msvc."
+        )
+    add_target = (Step(("rustup", "target", "add", target), f"Add the {target} Rust target"),) if unpinned else ()
     locked = ("--locked",) if (root / "Cargo.lock").is_file() else ()
     package_arg = ("-p", package.name) if len(packages) > 1 or package.folder != root else ()
     found.append(f"Rust program {binary}" + (f" (package {package.name})" if package.name != binary else "")
@@ -800,10 +812,10 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
         exe = f"{binary}.exe"
         if target.endswith("msvc"):
             linux = Recipe(
-                dependencies=("cargo", "cargo-xwin", "clang-cl", "lld-link"),
-                steps=(Step(("cargo", "xwin", "build", *locked, "--release", "--target", target, "--target-dir", "target",
+                dependencies=("cargo", "cargo-xwin", "clang-cl", "lld-link", *(("rustup",) if unpinned else ())),
+                steps=add_target + (Step(("cargo", "xwin", "build", *locked, "--release", "--target", target, "--target-dir", "target",
                              *package_arg), f"Cross-compile {binary} for Windows"),),
-                artifact=f"target/{target}/release/{exe}", runtime="proton", rust_target=target,
+                artifact=f"target/{target}/release/{exe}", runtime="proton", rust_target="" if unpinned else target,
                 requirements=(
                     "Install Rust with rustup, then install LLVM with clang-cl and lld-link.",
                     "Run cargo install --locked cargo-xwin.",
@@ -818,9 +830,10 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
             )
         else:
             linux = Recipe(
-                dependencies=("cargo",),
-                steps=(Step(("cargo", "build", *locked, "--release", "--target", target, "--target-dir", "target", *package_arg),
-                            f"Cross-compile {binary} for Windows"),),
+                dependencies=("cargo", *(("rustup",) if unpinned else ())),
+                steps=add_target + (Step(("cargo", "build", *locked, "--release", "--target", target, "--target-dir", "target",
+                                          *package_arg), f"Cross-compile {binary} for Windows"),),
+                # rust_target keeps the MinGW linker check; the build skips its target check for the step above.
                 artifact=f"target/{target}/release/{exe}", runtime="proton", rust_target=target,
                 requirements=(
                     f"Install Rust with rustup and add the target: rustup target add {target}.",

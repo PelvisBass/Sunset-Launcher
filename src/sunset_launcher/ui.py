@@ -1215,6 +1215,17 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(24, 23, 24, 23)
         layout.setSpacing(12)
         layout.addWidget(label("Custom layers", "sectionTitle"))
+        experimental = label(
+            "⚠  Experimental. Detection is a best guess: check the recipe before building, and expect some layers to "
+            "need their build steps or launch command filled in by hand. Layers on the Install page are set up and "
+            "tested by hand, so prefer those where one exists.",
+            wrap=True,
+        )
+        experimental.setObjectName("experimental")
+        experimental.setStyleSheet(
+            "color: #ffcf9a; background: #2a2018; border: 1px solid #5a4330; border-radius: 10px; padding: 9px 12px;"
+        )
+        layout.addWidget(experimental)
         layout.addWidget(label(
             "Add a layer from its Git repository on GitHub, Codeberg, GitLab or any other Git host. The launcher reads "
             "the repository to work out how to build and launch it, and its launch options, F1 menu and launch scripts "

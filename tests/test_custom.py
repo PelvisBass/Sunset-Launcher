@@ -179,10 +179,13 @@ run.add_argument("--hidden", action="store_true", help=argparse.SUPPRESS)
                 "crates/xl/src/main.rs": 'fn main() { match args.first().map(String::as_str) { Some("run") => {}, '
                                          'Some("shaders") => {}, _ => {} } }\nconst P: &str = "--precompile";\n',
             })
-            recipe = detect(root, base_project("https://example.org/x/xl")).project.recipes["linux"]
-        self.assertEqual(recipe.command, ("{artifact}", "run", "{game}", "{options}"))
-        self.assertEqual(recipe.warmup, ("{artifact}", "shaders", "{game_dir}", "--precompile"))
-        self.assertEqual(recipe.artifact, "target/x86_64-pc-windows-msvc/release/xl.exe")
+            mingw = detect(root, base_project("https://example.org/x/xl")).project.recipes["linux"]
+        self.assertEqual(mingw.command, ("{artifact}", "run", "{game}", "{options}"))
+        self.assertEqual(mingw.warmup, ("{artifact}", "shaders", "{game_dir}", "--precompile"))
+        # No target is pinned: the build adds MinGW's target, then builds for it.
+        self.assertEqual(mingw.artifact, "target/x86_64-pc-windows-gnu/release/xl.exe")
+        self.assertEqual([step.command[:3] for step in mingw.steps], [("rustup", "target", "add"), ("cargo", "build", "--release")])
+        self.assertEqual(mingw.rust_target, "x86_64-pc-windows-gnu")
 
     def test_cmake_and_unknown_repositories_get_a_best_guess(self):
         with TemporaryDirectory() as directory:

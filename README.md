@@ -48,7 +48,7 @@ Whiplash has no public repository: select **Install** on either Whiplash layer a
 ## ✨ Features
 
 - **Install tab:** pick a layer and select **Install** to clone and build it. Your library lists only the layers you've installed.
-- **Custom tab:** paste a layer's Git address (GitHub, Codeberg, GitLab or any other host). The launcher clones it, works out how to build and launch it, and turns its command-line options, in-game F1 menu and launch scripts into game settings. You check and edit the recipe before anything builds.
+- **Custom tab (experimental):** paste a layer's Git address (GitHub, Codeberg, GitLab or any other host). The launcher clones it, works out how to build and launch it, and turns its command-line options, in-game F1 menu and launch scripts into game settings. You check and edit the recipe before anything builds.
 - **Build tools on Windows:** the launcher checks for Git, Rust and the Visual Studio C++ Build Tools, and installs whichever are missing with winget when you install a layer.
 - **Game settings:** every setting a layer's own launcher, script or in-game menu offers is a picker in the launcher, slow and experimental ones included. For the VIctory-NVIDIA forks that is every `play` option, every `PLAY.cmd` question and every row of the in-game F1 menu, with the menu's own labels and help. They fold away to one line that says what you changed.
 - **Run-time files fetched for you:** Microsoft's D3DCompiler for the Victory forks under Proton (so Series S draws), NVIDIA's DLSS files for the NVIDIA forks, and AMD's FidelityFX files for RAZDA4A ENGINE, after you agree. Only the needed files are taken from each vendor's archive or repository, and each is checked against a pinned SHA-256.
@@ -97,6 +97,8 @@ Whiplash has no public repository: select **Install** on either Whiplash layer a
 - **Microsoft's D3DCompiler on Linux:** Wine's own shader compiler can't build some of the title's shaders, which shows in Series S mode. For the Victory forks, the launcher fetches Microsoft's redistributable `d3dcompiler_47.dll` (about 5 MB, from the Windows SDK package on NuGet), puts it beside `victory.exe` and adds `d3dcompiler_47=n,b` to `WINEDLLOVERRIDES`. A copy you already put there is left alone, and your own `WINEDLLOVERRIDES` entries are added after the launcher's.
 
 **Custom layers**
+
+Custom layers are experimental: detection is a best guess, so check each recipe before building. Layers on the **Install** tab are set up and tested by hand.
 
 - **Look up** clones the repository into the data folder and reads it without running anything. It recognises Cargo, CMake, Meson, Make, .NET, Python launchers, build scripts and programs that come built.
 - **Rust layers:** the launcher reads the program's command line (clap, or a hand-parsed one), picks the command that starts a title (`play`, `run` and the like) and offers its switches with fixed values as game settings. It also detects the console choice, `--set`-style settings, the shader warm-up (`shaders`, `warm`, `translate --cache`) and the Windows target from `rust-toolchain.toml`.

@@ -791,7 +791,8 @@ class Library:
             else:
                 runner.output("Fast-forwarding the checkout…\n")
                 git("merge", "--ff-only", "@{upstream}")
-        if recipe.rust_target:
+        # A custom layer's recipe may add its target itself, as its first step.
+        if recipe.rust_target and not any(step.command[:3] == ("rustup", "target", "add") for step in recipe.steps):
             rustc = env.get("RUSTC", "rustc")
             target_output = runner.run(
                 (rustc, "--print", "target-libdir", "--target", recipe.rust_target),

@@ -45,6 +45,8 @@ class CustomPageTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual(window.nav.button(CUSTOM_PAGE).title.text(), "Custom")
+                from PySide6.QtWidgets import QLabel
+                self.assertIn("Experimental", window.findChild(QLabel, "experimental").text())
                 card = window.custom_cards["custom-fox"]
                 self.assertEqual(card.title.text(), "Fox")
                 self.assertEqual(card.status.text(), "Not downloaded")
