@@ -375,6 +375,19 @@ class Runner:
         return "".join(captured).strip()
 
 
+def artifact_path(source: Path, artifact: str) -> Path:
+    """The program a recipe builds. A custom layer's may be a pattern (build/**/name.exe): the newest match."""
+    if not any(mark in artifact for mark in "*?["):
+        return source / artifact
+    try:
+        matches = [path for path in source.glob(artifact) if path.is_file()]
+    except (OSError, ValueError):
+        matches = []
+    if not matches:
+        return source / artifact.split("*", 1)[0].rstrip("/") / Path(artifact).name.replace("*", "_")
+    return max(matches, key=lambda path: path.stat().st_mtime_ns)
+
+
 def recipe_for(project: Project) -> Recipe | None:
     platform = "windows" if sys.platform == "win32" else sys.platform
     return project.recipes.get(platform)
@@ -423,7 +436,7 @@ class Library:
         return self.project_dir(project) / "build.json"
 
     def _artifact(self, project: Project, recipe: Recipe) -> Path:
-        return self.source(project) / recipe.artifact
+        return artifact_path(self.source(project), recipe.artifact)
 
     def has_build_record(self, project: Project) -> bool:
         return self._record_path(project).is_file()
@@ -474,7 +487,13 @@ class Library:
             if outputs is not None and name not in outputs:
                 continue
             runner.check_cancelled()
-            path = self.source(project) / name
+            path = artifact_path(self.source(project), name)
+            if project.custom and path.is_relative_to(self.source(project)) and runner.run(
+                ("git", "ls-files", "--", path.relative_to(self.source(project)).as_posix()), self.source(project),
+                capture=True,
+            ):
+                # The repository's own file (a layer that comes built): only the record goes.
+                continue
             file = self._build_file(path)
             if file is None:
                 runner.output(f"Skipped missing or linked output {name}.\n")
@@ -747,15 +766,7 @@ class Library:
 
         cloned = not source.exists()
         if cloned:
-            runner.output("Cloning upstream source…\n")
-            with tempfile.TemporaryDirectory(prefix=".clone-", dir=source.parent) as folder:
-                staged = Path(folder) / "source"
-                # Rust build trees can exceed the legacy 260-character Windows path limit.
-                long_paths = ("-c", "core.longpaths=true") if os.name == "nt" else ()
-                branch = ("--branch", project.branch) if project.branch else ()
-                runner.run(("git", "clone", *long_paths, *branch, "--", project.repository, str(staged)), source.parent, env=env)
-                runner.check_cancelled()
-                staged.rename(source)
+            self._clone(project, env, runner)
         elif not (source / ".git").exists():
             raise OperationError(f"The source folder is not a Git checkout: {source}")
 
@@ -800,11 +811,16 @@ class Library:
         artifact = self._artifact(project, recipe)
         with self._preserve_offline_build(project, artifact, record):
             record.unlink(missing_ok=True)
-            artifact.unlink(missing_ok=True)
+            # A program the repository holds itself (a custom layer that comes built, or a launcher script) stays.
+            relative = artifact.relative_to(source).as_posix() if artifact.is_relative_to(source) else ""
+            if not (project.custom and relative and git("ls-files", "--", relative, capture=True)):
+                artifact.unlink(missing_ok=True)
             for step, command in steps:
                 runner.output(f"\n{step.label}\n")
                 runner.run(command, Path(step.working_directory.format_map(values)), env=env)
 
+            # A custom layer's program may be a pattern, matched once it is built.
+            artifact = self._artifact(project, recipe)
             if self._build_file(artifact) is None:
                 raise OperationError(f"The build did not produce {recipe.artifact}. The upstream build layout may have changed.")
             revision = git("rev-parse", "HEAD", capture=True)
@@ -821,6 +837,49 @@ class Library:
             )
             temporary.replace(record)
         return revision
+
+    def _clone(self, project: Project, env: dict[str, str], runner: Runner) -> None:
+        source = self.source(project)
+        source.parent.mkdir(parents=True, exist_ok=True)
+        runner.output("Cloning upstream source…\n")
+        with tempfile.TemporaryDirectory(prefix=".clone-", dir=source.parent) as folder:
+            staged = Path(folder) / "source"
+            # Rust build trees can exceed the legacy 260-character Windows path limit.
+            long_paths = ("-c", "core.longpaths=true") if os.name == "nt" else ()
+            branch = ("--branch", project.branch) if project.branch else ()
+            runner.run(("git", "clone", *long_paths, *branch, "--", project.repository, str(staged)), source.parent, env=env)
+            runner.check_cancelled()
+            staged.rename(source)
+
+    def fetch_source(self, project: Project, runner: Runner) -> str:
+        """Clone a custom layer's repository, or bring its checkout up to date, so it can be read before it builds.
+        Nothing of the repository's runs. Returns the commit."""
+        env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
+        if not shutil.which("git", path=host_environment(env).get("PATH")):
+            raise SetupRequired("Install Git to add a layer from its repository.")
+        source = self.source(project)
+
+        def git(*args: str, capture: bool = False) -> str:
+            return runner.run(("git", *args), source, env=env, capture=capture)
+
+        if not source.exists():
+            self._clone(project, env, runner)
+        elif not (source / ".git").exists():
+            raise OperationError(f"The source folder is not a Git checkout: {source}")
+        else:
+            origin = git("config", "--get", "remote.origin.url", capture=True)
+            if not self._matches_origin(origin, project.repository):
+                raise OperationError(
+                    f"The checkout in {source} comes from {origin}, not {project.repository}. Remove the layer and add it again."
+                )
+            changed = git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked", capture=True)
+            if not changed:
+                runner.output("Fetching upstream updates…\n")
+                git("fetch")
+                git("merge", "--ff-only", "@{upstream}")
+            else:
+                runner.output("The checkout has local changes, so it is read as it is.\n")
+        return git("rev-parse", "HEAD", capture=True)
 
     @contextmanager
     def _preserve_offline_build(self, project: Project, artifact: Path, record: Path):

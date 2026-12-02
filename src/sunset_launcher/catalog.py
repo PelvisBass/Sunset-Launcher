@@ -56,7 +56,8 @@ class Recipe:
     needs_xwin_sdk: bool = False
     companion_outputs: tuple[str, ...] = ()
     launch_paths: tuple[tuple[str, str], ...] = ()
-    shader_cache: Literal["xcl", "victory", "tuxbox"] | None = None
+    # "xcl", "tuxbox", or a VIctory-style program's name (victory, darner, ...), whose <NAME>_CACHE_DIR it sets.
+    shader_cache: str | None = None
     # Shown in the Launch options field. {options} in command marks where its arguments go.
     options_hint: str = ""
     launch_env: tuple[tuple[str, str], ...] = ()
@@ -125,6 +126,8 @@ class Project:
     # asks for the extracted folder and imports every project of the same bundle_name from it into a local checkout.
     bundle: str = ""
     bundle_name: str = ""
+    # Added by the user from its address on the Custom page, and saved in the data folder.
+    custom: bool = False
 
 
 # XCL passes everything after the game path to the game. It reads its own settings from the environment.
@@ -546,12 +549,15 @@ F1_PLAY_ROWS = frozenset({
 })
 
 
-def _bare(var: str) -> str:
-    """A switch's name without the layer's prefix."""
-    for prefix in ("VICTORY_", "DARNER_"):
+def bare_setting(var: str, *prefixes: str) -> str:
+    """A switch's name without the layer's prefix (VICTORY_ or DARNER_ unless others are given)."""
+    for prefix in prefixes or ("VICTORY_", "DARNER_"):
         if var.startswith(prefix):
             return var.removeprefix(prefix)
     return var
+
+
+_bare = bare_setting
 
 
 def f1_rows(fork: str, skip: frozenset[str] | set[str] = frozenset()) -> tuple:
@@ -1653,3 +1659,10 @@ PROJECTS = (
         bundle_name="Whiplash",
     ),
 )
+
+# Layers the user added on the Custom page, loaded from the data folder when the window opens.
+CUSTOM_PROJECTS: list[Project] = []
+
+
+def all_projects() -> tuple[Project, ...]:
+    return (*PROJECTS, *CUSTOM_PROJECTS)
