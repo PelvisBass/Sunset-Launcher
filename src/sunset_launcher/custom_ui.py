@@ -185,7 +185,7 @@ class ReviewDialog(QDialog):
         self._load(project)
         self.command.setToolTip(
             "{artifact}: the program · {game}: the game's executable · {game_dir}: its folder · {options}: Launch "
-            "options and game settings' arguments · {console_mode}: the console picked · {venv_python}: the layer's "
+            "options' arguments · {console_mode}: the console picked · {venv_python}: the layer's "
             "Python"
         )
         self.warmup.setToolTip(self.command.toolTip())
@@ -199,7 +199,7 @@ class ReviewDialog(QDialog):
             caption.setProperty("fieldLabel", True)
             form.addRow(caption, widget)
         layout.addLayout(form)
-        layout.addWidget(self._heading("Game settings"))
+        layout.addWidget(self._heading("Launch settings"))
         layout.addWidget(self.settings_summary)
         if recipe is None:
             layout.addWidget(self._line(
@@ -207,7 +207,7 @@ class ReviewDialog(QDialog):
         layout.addStretch()
 
         everything = button("Edit everything as JSON…", quiet=True)
-        everything.setToolTip("Every field of the layer and its recipes, game settings included.")
+        everything.setToolTip("Every field of the layer and its recipes, launch settings included.")
         everything.clicked.connect(self._edit_json)
         cancel = button("Cancel")
         cancel.clicked.connect(self.reject)
@@ -243,13 +243,15 @@ class ReviewDialog(QDialog):
         return widget
 
     def _summarise(self, recipe: Recipe | None):
-        choices = recipe.choices if recipe is not None else ()
-        if not choices:
-            self.settings_summary.setText(
-                "None found. Launch options in the Library pass switches (NAME=value) and arguments to the layer.")
-            return
-        names = ", ".join(choice.label for choice in choices[:24]) + (" …" if len(choices) > 24 else "")
-        self.settings_summary.setText(f"{len(choices)} in the Library's Game settings: {names}.")
+        settings = recipe.launch_env if recipe is not None else ()
+        modes = recipe.console_modes if recipe is not None else ()
+        lines = [f"Console picker: {', '.join(modes)}."] if modes else []
+        if settings:
+            names = ", ".join(f"{key}={value}" for key, value in settings[:12]) + (" …" if len(settings) > 12 else "")
+            lines.append(f"Starts with {len(settings)} settings: {names}.")
+        lines.append("Launch options in the Library pass switches (NAME=value) and arguments to the layer; "
+                     "game settings are the layer's own in-game menu.")
+        self.settings_summary.setText(" ".join(lines))
 
     def _recipe(self, recipe: Recipe | None) -> Recipe:
         """The recipe with the form's fields in it."""
@@ -320,8 +322,8 @@ class ReviewDialog(QDialog):
         dialog.resize(720, 760)
         layout = QVBoxLayout(dialog)
         layout.addWidget(label(
-            "Every field of the layer and of its recipes for Linux and Windows. Game settings are its choices: each "
-            "option's args go to the launch command, its settings to the layer's environment.", "muted", wrap=True,
+            "Every field of the layer and of its recipes for Linux and Windows. launch_env is what the layer "
+            "starts with; Launch options override it.", "muted", wrap=True,
         ))
         editor = QPlainTextEdit(json.dumps(to_data(current), indent=2, ensure_ascii=False))
         editor.setObjectName("log")

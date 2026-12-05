@@ -2,11 +2,13 @@
 
 Detection only reads files: it never runs the repository's code. It recognises the build system (Cargo, CMake, Meson,
 Make, .NET, Python, build scripts, or a program that comes built), picks the program to launch, and reads what it can
-offer as game settings:
+offer at launch:
 
-- a Rust program's command line (clap): its launch command's switches with a fixed set of values become pickers;
-- a VIctory-style F1 menu (crates/<app>-gpu/src/host/menu.rs): every row, written into the menu's file as it saves;
-- the repository's own launch scripts (.cmd, .bat, .ps1, .sh) that set the layer's switches: one preset each.
+- a Rust program's command line (clap): its console switch becomes the console picker, its other switches hints;
+- the repository's own launch scripts (.cmd, .bat, .ps1, .sh) that set the layer's switches: the main one's become
+  the layer's launch settings, which Launch options override.
+
+Game settings themselves are left to the layer's own in-game menu.
 
 What it cannot tell is left for the user to fill in before the first build.
 """
@@ -19,8 +21,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Iterator
 
-from .catalog import F1_PLAY_ROWS, Choice, Option, Project, Recipe, Step, bare_setting
-from .rust_menu import CAPITALS, read_menu, settings_file
+from .catalog import Project, Recipe, Step
 
 try:
     import tomllib
@@ -410,33 +411,6 @@ def argument(joined: str, item: Field) -> Argument | None:
     return Argument(flag, item, values, default_value, False)
 
 
-def label_of(name: str) -> str:
-    words = name.replace("-", "_").split("_")
-    out = [word.upper() if word.upper() in CAPITALS or len(word) == 1 else word for word in words if word]
-    if out and out[0] == out[0].lower():
-        out[0] = out[0].capitalize()
-    return " ".join(out)
-
-
-def _tip(arg: Argument) -> str:
-    return f"{arg.flag}: {arg.field.doc}" if arg.field.doc else arg.flag
-
-
-def argument_choice(arg: Argument) -> Choice | None:
-    key = "arg_" + arg.field.name
-    if arg.boolean:
-        return Choice(key, label_of(arg.field.name), (Option("off", "Off"), Option("on", "On", args=(arg.flag,))),
-                      tip=_tip(arg))
-    if len(arg.values) < 2:
-        return None
-    names = [value for value, _ in arg.values]
-    default = arg.default if arg.default in names else ""
-    options = [Option(default or "default", f"{default} (default)" if default else "Default")]
-    options += [Option(value, value, args=(arg.flag, value)) for value in names if value != default]
-    docs = "; ".join(f"{value}: {doc}" for value, doc in arg.values if doc)
-    return Choice(key, label_of(arg.field.name), tuple(options), tip=" ".join(filter(None, (_tip(arg), docs))))
-
-
 # --- Settings -------------------------------------------------------------------------------------------------------
 
 
@@ -507,28 +481,16 @@ def launch_scripts(root: Path, wanted) -> list[Script]:
     return found
 
 
-def _script_label(path: Path) -> str:
-    return path.name
-
-
-def _preset_choice(scripts: list[Script], root: Path) -> Choice | None:
+def main_script(scripts: list[Script]) -> Script | None:
+    """The launch script most likely to be the one that plays: its switches become the layer's launch settings."""
     if not scripts:
         return None
 
-    def rank(script: Script) -> tuple[int, str]:
+    def rank(script: Script) -> tuple[int, int, str]:
         name = script.path.stem.lower()
         return (0 if re.search(r"play|launch|run|start", name) else 1, len(name), name)
 
-    ordered = sorted(scripts, key=rank)
-    options = [
-        Option(_slug(script.path.relative_to(root).as_posix()) or "script", script.path.relative_to(root).as_posix(),
-               settings=script.settings)
-        for script in ordered
-    ]
-    options.append(Option("none", "None (the layer's own defaults)"))
-    return Choice("preset", "Launch script", tuple(options), tip=(
-        "The switches the repository's own launch scripts set, passed the same way. Launch options win over them."
-    ))
+    return min(scripts, key=rank)
 
 
 # --- Other build systems ----------------------------------------------------------------------------------------------
@@ -652,8 +614,6 @@ def detect(root: Path, project: Project) -> Detection:
                          runtime="proton" if host == "linux" else "native")
             for host in ("linux", "windows")
         }
-    if not any(recipe.choices for recipe in recipes.values()):
-        guesses.append("No game settings were found. Launch options still pass switches and arguments to the layer.")
     project = replace(
         project, name=name, description=about, recipes=recipes, game_input=game_input,
         setup_url=project.repository or project.setup_url, custom=True,
@@ -702,7 +662,6 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
     command: list[str] = ["{artifact}"]
     console_modes: tuple[str, ...] = ()
     settings_arg = ""
-    choices: list[Choice] = []
     hints: list[str] = []
     if launch_name:
         command.append(launch_name)
@@ -732,45 +691,19 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
             settings_arg = arg.flag
             found.append(f"Switches passed as `{arg.flag} NAME=VALUE`")
             continue
-        choice = argument_choice(arg)
-        if choice is not None:
-            choices.append(choice)
-        elif not arg.boolean:
-            hints.append(f"{arg.flag} {arg.default or '<value>'}")
-    if choices:
-        found.append(f"{len(choices)} game settings from the options of `{' '.join(filter(None, (binary, launch_name)))}`")
+        hints.append(arg.flag if arg.boolean else f"{arg.flag} {arg.default or '<value>'}")
     command.append("{options}")
 
-    # The VIctory family's F1 menu and the switches it reads at run time.
-    menu_rows: tuple = ()
-    menu_file = ""
-    menu_keys: tuple[str, ...] = ()
-    if prefix:
-        try:
-            menu = read_menu(root, app, (prefix,))
-        except (ValueError, OSError):
-            menu = None
-        if menu and menu["rows"]:
-            menu_file = settings_file(root, app)
-            menu_rows = tuple(row for row in menu["rows"]
-                              if bare_setting(row[0], prefix) not in F1_PLAY_ROWS and len(row[2]) > 1)
-            menu_choices = rows_to_choices(menu_rows, prefix)
-            choices += menu_choices
-            # The menu's saves for what `play`'s own options set are cleared, so the picked options apply.
-            play_rows = tuple(row[0] for row in menu["rows"] if launch_name == "play" and bare_setting(row[0], prefix) in {
-                "MENU_CONSOLE", "MENU_RES", "MENU_S_RES", "MENU_DLSS", "MENU_FRAMEGEN", "MENU_FPS", "MENU_FG_TYPE",
-            })
-            menu_keys = tuple(dict.fromkeys((*play_rows, *(row[0] for row in menu_rows))))
-            found.append(f"In-game F1 menu with {len(menu_rows)} settings"
-                         + (f", saved to %LOCALAPPDATA%\\{menu_file.replace('/', chr(92))}" if menu_file else ""))
-            if not menu_file:
-                guesses.append("Where the F1 menu saves was not found: its settings go to the layer as switches.")
+    # A VIctory-style F1 menu: its settings are set in game.
+    has_menu = bool(prefix) and any(root.glob("crates/*-gpu/src/host/menu.rs"))
+    if has_menu:
+        found.append("In-game F1 menu: game settings are set there")
     read_names = set().union(*map(_env_names, sources.values()))
     scripts = launch_scripts(root, lambda name: name.startswith(prefix) if prefix else name in read_names)
-    if preset := _preset_choice(scripts, root):
-        choices.insert(0, preset)
-        found.append(("Launch script presets: " if len(scripts) > 1 else "Launch script preset: ")
-                     + ", ".join(script.path.name for script in scripts))
+    launch_env: tuple[tuple[str, str], ...] = ()
+    if script := main_script(scripts):
+        launch_env = script.settings
+        found.append(f"Launch settings from {script.path.relative_to(root).as_posix()}")
 
     def has(name: str) -> bool:
         return bool(prefix) and f'"{prefix}{name}"' in joined
@@ -802,7 +735,7 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
         f"e.g. {prefix}X=1" if prefix else "e.g. NAME=value", (" ".join(hints[:2]) if hints else ""), "other arguments",
     )))
     common = dict(
-        command=tuple(command), choices=tuple(choices), menu_file=menu_file, menu_keys=menu_keys,
+        command=tuple(command), launch_env=launch_env,
         setting_prefix=prefix or "VICTORY_", settings_arg=settings_arg, launch_paths=launch_paths,
         streamline=streamline, ray_reconstruction=streamline and "nvngx_dlssd" in joined, fidelityfx=fidelityfx,
         shader_cache=shader_cache, console_modes=console_modes, options_hint=options_hint, **warmup,
@@ -858,22 +791,8 @@ def _detect_rust(root: Path, project: Project, found: list[str], guesses: list[s
                               requirements=("Install Rust with rustup, Visual Studio C++ Build Tools and the Windows SDK.",),
                               **common),
         }
-    kind = "VIctory-style layer (Rust)" if menu_rows or prefix in {"VICTORY_", "DARNER_"} else "Rust"
+    kind = "VIctory-style layer (Rust)" if has_menu or prefix in {"VICTORY_", "DARNER_"} else "Rust"
     return recipes, kind
-
-
-def rows_to_choices(rows: tuple, prefix: str) -> list[Choice]:
-    """F1 menu rows as game settings: the first option is what the layer starts with and sets nothing."""
-    choices = []
-    for var, label, values, default, about in rows:
-        default = default if default in dict(values) else values[0][0]
-        ordered = sorted(values, key=lambda pair: pair[0] != default)
-        choices.append(Choice(
-            bare_setting(var, prefix).lower(), label,
-            tuple(Option(value or "unset", text, settings=() if value == default else ((var, value),)) for value, text in ordered),
-            tip=about,
-        ))
-    return choices
 
 
 def _windows_launch(artifact: str, **extra) -> dict:
@@ -949,38 +868,9 @@ def _detect_python(root: Path, found: list[str], guesses: list[str]) -> tuple[di
         found.append("Python build script build.py")
     found.append(f"Python launcher {entry}")
     command = _python_command(root, entry)
-    choices = argparse_choices(_read(root / entry), command[2] if len(command) > 4 else "")
-    if choices:
-        found.append(f"{len(choices)} game settings from the options of `{' '.join(command[1:3])}`")
     recipe = Recipe(dependencies=(), steps=tuple(steps), artifact=entry, command=command, runtime="managed",
-                    requirements=("Python 3 with venv support.",), options_hint="Arguments for the launcher",
-                    choices=tuple(choices))
+                    requirements=("Python 3 with venv support.",), options_hint="Arguments for the launcher")
     return {"linux": recipe, "windows": recipe}, "Python"
-
-
-def argparse_choices(text: str, verb: str) -> list[Choice]:
-    """A Python launcher's switches for its run command (argparse): on/off ones and ones with a fixed set of values."""
-    parser = re.search(rf"""(\w+)\s*=\s*\w+\.add_parser\(\s*["']{re.escape(verb)}["']""", text) if verb else None
-    owner = parser.group(1) if parser else r"\w+"
-    choices = []
-    for match in re.finditer(rf"""\b{owner}\.add_argument\(\s*["'](--[\w-]+)["'](.*?)\)\s*$""", text, re.M | re.S):
-        flag, rest = match.groups()
-        if "SUPPRESS" in rest:
-            continue
-        help_text = re.search(r"""help\s*=\s*(?:\(\s*)?((?:["'][^"']*["']\s*)+)""", rest)
-        tip = flag + (": " + "".join(re.findall(r"""["']([^"']*)["']""", help_text.group(1))) if help_text else "")
-        name = flag.lstrip("-").replace("-", "_")
-        if re.search(r"""action\s*=\s*["']store_true["']""", rest):
-            choices.append(Choice(f"arg_{name}", label_of(name), (Option("off", "Off"), Option("on", "On", args=(flag,))), tip=tip))
-        elif values := re.search(r"choices\s*=\s*[\[(]([^\])]*)[\])]", rest):
-            names = re.findall(r"""["']([^"']*)["']""", values.group(1))
-            default = re.search(r"""default\s*=\s*["']([^"']*)["']""", rest)
-            first = default.group(1) if default and default.group(1) in names else ""
-            options = [Option(first or "default", f"{first} (default)" if first else "Default")]
-            options += [Option(value, value, args=(flag, value)) for value in names if value != first]
-            if len(options) > 1:
-                choices.append(Choice(f"arg_{name}", label_of(name), tuple(options), tip=tip))
-    return choices
 
 
 def _detect_make(root: Path, found: list[str], guesses: list[str]) -> tuple[dict[str, Recipe], str]:

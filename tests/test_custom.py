@@ -132,21 +132,15 @@ class DetectTests(unittest.TestCase):
         self.assertEqual(linux.warmup_pipelines, ("{artifact}", "warm", "{options}"))
         self.assertEqual(linux.launch_paths, (("FOX_CACHE_DIR", "cache"), ("FOX_DATA_DIR", "data")))
         self.assertEqual((linux.shader_cache, linux.streamline), ("fox", True))
-        self.assertEqual(linux.menu_file, "fox/fox-settings.txt")
-        # The menu's DLSS row is play's own option: its save is cleared, not offered twice.
-        self.assertEqual(linux.menu_keys, ("FOX_MENU_DLSS", "FOX_AMBIENT", "FOX_PANEL"))
-        choices = {choice.key: choice for choice in linux.choices}
-        self.assertEqual(list(choices), ["preset", "arg_series_s", "arg_res", "arg_framegen", "ambient", "panel"])
-        self.assertEqual(choices["preset"].options[0].settings, (("FOX_FAST", "1"), ("FOX_LOG", "warn")))
-        self.assertEqual(choices["preset"].options[-1].value, "none")
-        self.assertEqual(choices["arg_series_s"].label, "Series S")
-        self.assertEqual(choices["arg_series_s"].options[1].args, ("--series-s",))
-        self.assertEqual([(option.value, option.args) for option in choices["arg_res"].options],
-                         [("1440", ()), ("1080", ("--res", "1080")), ("4k", ("--res", "4k"))])
-        self.assertEqual([option.value for option in choices["arg_framegen"].options], ["default", "2", "3", "4"])
-        self.assertEqual([(option.value, option.settings) for option in choices["ambient"].options],
-                         [("0.8", ()), ("1", (("FOX_AMBIENT", "1"),))])
+        # Its Series S switch is the F1 menu's (a saved console wins over it); its launch script's switches are what
+        # it starts with.
+        self.assertEqual(linux.console_modes, ())
+        self.assertIn("--series-s", linux.options_hint)
+        self.assertEqual(linux.launch_env, (("FOX_FAST", "1"), ("FOX_LOG", "warn")))
+        # Its other options are hints for Launch options; the F1 menu keeps the game settings.
         self.assertIn("Launch command `fox play`", found.found)
+        self.assertIn("Launch settings from Play-Fox.cmd", found.found)
+        self.assertIn("In-game F1 menu: game settings are set there", found.found)
 
     def test_a_python_launcher_in_front_of_its_build_is_the_program(self):
         with TemporaryDirectory() as directory:
@@ -168,8 +162,6 @@ run.add_argument("--hidden", action="store_true", help=argparse.SUPPRESS)
         self.assertEqual(found.kind, "Python")
         self.assertEqual(recipe.command, ("{venv_python}", "box.py", "run", "{options}", "{game}"))
         self.assertEqual([step.command[-1] for step in recipe.steps], ["{venv}", "requirements.txt", "build.py"])
-        self.assertEqual([choice.key for choice in recipe.choices], ["arg_overlay", "arg_profile"])
-        self.assertEqual(recipe.choices[1].options[1].args, ("--profile", "series-s"))
 
     def test_a_hand_parsed_command_line_and_its_warm_up_flags(self):
         with TemporaryDirectory() as directory:
@@ -224,6 +216,19 @@ class StorageTests(unittest.TestCase):
         self.assertEqual([saved.project for saved in layers], [found.project])
         self.assertEqual((layers[0].detected_revision, layers[0].project.branch), ("abc", "dev"))
         self.assertEqual(len(problems), 2)
+
+    def test_a_file_saved_with_game_settings_still_loads(self):
+        # Layers saved before v0.17.0 carry the game settings it removed: they are left out.
+        project = custom.project_from_data({
+            "key": "custom-x", "name": "x", "description": "", "repository": "", "setup_url": "", "accent": "#fff",
+            "game_input": "file", "recipes": {"linux": {
+                "dependencies": [], "steps": [], "artifact": "a", "command": ["{artifact}", "{options}"],
+                "runtime": "native", "launch_env": [["X_FAST", "1"]], "menu_file": "x/x-settings.txt",
+                "menu_keys": ["X_MENU_DLSS"], "choice_args_last": True, "warmup_pipelines_choices": True,
+                "choices": [{"key": "dlss", "label": "DLSS", "options": [{"value": "on", "label": "On"}]}],
+            }},
+        })
+        self.assertEqual(project.recipes["linux"].launch_env, (("X_FAST", "1"),))
 
     def test_a_file_with_a_wrong_value_is_refused(self):
         with self.assertRaises(ValueError):

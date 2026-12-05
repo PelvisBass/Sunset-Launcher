@@ -576,7 +576,7 @@ class Job(QObject):
         self, library: Library, projects: tuple[Project, ...], action: str,
         game: str, proton: ProtonInstall | None, prepared_prefix: Path | None, launch_options: str = "",
         *, console_mode: str | None = None, warm_jobs: int | None = None, warm_first: bool = False,
-        install_tools: bool = False, dlss: bool = False, amd: bool = False, choices: dict[str, str] | None = None,
+        install_tools: bool = False, dlss: bool = False, amd: bool = False,
         warm_pipelines: bool = False, bundle_folder: Path | None = None,
     ):
         super().__init__()
@@ -593,7 +593,6 @@ class Job(QObject):
         self.install_tools = install_tools
         self.dlss = dlss
         self.amd = amd
-        self.choices = choices
         self.warm_pipelines = warm_pipelines
         # The extracted zip a bundle project's files are imported from before it builds.
         self.bundle_folder = bundle_folder
@@ -614,7 +613,7 @@ class Job(QObject):
             revision = self.library.warm_up(
                 project, self.game, self.proton, self.runner, prepared_prefix=self.prepared_prefix,
                 options=self.launch_options, console_mode=self.console_mode, jobs=self.warm_jobs,
-                choices=self.choices, pipelines=self.warm_pipelines,
+                pipelines=self.warm_pipelines,
             )
         finally:
             self.runner.output = output
@@ -688,7 +687,7 @@ class Job(QObject):
                             self.library.launch(
                                 project, self.game, self.proton, self.runner,
                                 prepared_prefix=self.prepared_prefix, options=self.launch_options,
-                                console_mode=self.console_mode, choices=self.choices,
+                                console_mode=self.console_mode,
                             )
                             output("Exited successfully.\n")
                         elif self.action == "delete":
@@ -1127,33 +1126,6 @@ class MainWindow(QMainWindow):
         mode_layout.addWidget(self.console_mode)
         layout.addWidget(self.console_mode_box)
 
-        # A layer's own game settings, such as Broadside-RT's DLSS and ray tracing.
-        self.choices_box = QWidget()
-        self.choices_grid = QGridLayout(self.choices_box)
-        self.choices_grid.setContentsMargins(0, 2, 0, 4)
-        self.choices_grid.setHorizontalSpacing(12)
-        self.choices_grid.setVerticalSpacing(7)
-        self.choices_grid.setColumnStretch(0, 1)
-        self.choice_controls: dict[str, QComboBox | SegmentedControl] = {}
-        # Folded away by default behind one line that says what differs from the defaults.
-        self.choices_section = QWidget()
-        section_layout = QVBoxLayout(self.choices_section)
-        section_layout.setContentsMargins(0, 0, 0, 0)
-        section_layout.setSpacing(4)
-        header = QHBoxLayout()
-        self.choices_toggle = button("", quiet=True)
-        self.choices_toggle.setProperty("disclosure", True)
-        self.choices_toggle.setCheckable(True)
-        self.choices_toggle.setChecked(self.settings.value("ui/gameSettingsOpen", False, type=bool))
-        self.choices_toggle.toggled.connect(self._toggle_choices)
-        self.choices_summary = label("", "muted")
-        header.addWidget(self.choices_toggle)
-        header.addStretch()
-        header.addWidget(self.choices_summary)
-        section_layout.addLayout(header)
-        section_layout.addWidget(self.choices_box)
-        layout.addWidget(self.choices_section)
-
         options_title = label("Launch options")
         options_title.setProperty("fieldLabel", True)
         layout.addWidget(options_title)
@@ -1228,8 +1200,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(experimental)
         layout.addWidget(label(
             "Add a layer from its Git repository on GitHub, Codeberg, GitLab or any other Git host. The launcher reads "
-            "the repository to work out how to build and launch it, and its launch options, F1 menu and launch scripts "
-            "for game settings, then shows what it found for you to check before anything builds. Building runs the "
+            "the repository to work out how to build and launch it, and its launch options and launch scripts, then shows what it found for you to check before anything builds. Building runs the "
             "repository's code, so only add layers from people you trust.",
             "muted", wrap=True,
         ))
@@ -1329,7 +1300,7 @@ class MainWindow(QMainWindow):
         listed = next((item for item in PROJECTS if item.repository and Library._matches_origin(item.repository, address)), None)
         if listed is not None and QMessageBox.question(
             self, "Already on the Install page",
-            f"{listed.name} is on the Install page, with game settings made for it by hand. Add it as a custom layer too?",
+            f"{listed.name} is on the Install page, with launch settings made for it by hand. Add it as a custom layer too?",
         ) != QMessageBox.StandardButton.Yes:
             return
         taken = {item.key for item in all_projects()}
@@ -1634,12 +1605,11 @@ class MainWindow(QMainWindow):
         self.note.setVisible(bool(note))
         self.repository.setEnabled(bool(project.repository) and not project.upstream_unavailable)
         self.repository.setToolTip(project.upstream_unavailable or _no_repository(project))
-        self.preset.setVisible(recipe is not None and bool(recipe.launch_env or recipe.choices))
+        self.preset.setVisible(recipe is not None and bool(recipe.launch_env))
         self.edit_recipe.setVisible(project.custom)
         self._restore_proton()
         modes = recipe.console_modes if recipe is not None else ()
         self.console_mode_box.setVisible(bool(modes))
-        self._build_choices(project)
         self.console_mode.clear()
         for mode in modes:
             self.console_mode.addItem(CONSOLE_LABELS.get(mode, mode.replace("-", " ").title()), mode)
@@ -1654,77 +1624,6 @@ class MainWindow(QMainWindow):
         )
         self.launch_options.setEnabled(recipe is not None)
         self._refresh()
-
-    def _layer_choices(self, project: Project) -> dict[str, str]:
-        recipe = recipe_for(project)
-        return {
-            choice.key: self.settings.value(f"choices/{project.key}/{choice.key}", choice.options[0].value, type=str)
-            for choice in (recipe.choices if recipe is not None else ())
-        }
-
-    def _build_choices(self, project: Project):
-        """One picker per game setting of the selected layer: buttons for two options, a list for more."""
-        while self.choices_grid.count():
-            widget = self.choices_grid.takeAt(0).widget()
-            if widget is not None:
-                widget.setParent(None)
-                widget.deleteLater()
-        self.choice_controls = {}
-        recipe = recipe_for(project)
-        choices = recipe.choices if recipe is not None else ()
-        self.choices_section.setVisible(bool(choices))
-        saved = self._layer_choices(project)
-        for row, choice in enumerate(choices):
-            # Long names (the F1 menus have some) end in an ellipsis rather than push the pickers past the panel's
-            # edge; the tooltip has the whole name.
-            title = ElidedLabel(choice.label)
-            title.setProperty("fieldLabel", True)
-            title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            # Buttons for two short options; a list otherwise, so no option's label is cut short.
-            short = len(choice.options) <= 2 and all(len(option.label) <= SEGMENT_LABEL_LIMIT for option in choice.options)
-            control: QComboBox | SegmentedControl = SegmentedControl() if short else QComboBox()
-            if isinstance(control, QComboBox):
-                control.setFixedWidth(250)  # One width, so the lists line up
-            for option in choice.options:
-                control.addItem(option.label, option.value)
-            control.setCurrentIndex(max(0, control.findData(saved[choice.key])))
-            control.setToolTip(choice.tip)
-            title.setToolTip(f"{choice.label}\n{choice.tip}".rstrip())
-            title.setBuddy(control)
-            control.activated.connect(lambda index, key=choice.key, picker=control: self._save_choice(key, picker))
-            self.choices_grid.addWidget(title, row, 0)
-            self.choices_grid.addWidget(control, row, 1, alignment=Qt.AlignmentFlag.AlignRight)
-            self.choice_controls[choice.key] = control
-        self._toggle_choices(self.choices_toggle.isChecked())
-
-    def _toggle_choices(self, opened: bool):
-        self.choices_toggle.setText(("▾" if opened else "▸") + "  Game settings")
-        self.choices_toggle.setToolTip("Hide the game settings." if opened else "Show the game settings.")
-        self.choices_box.setVisible(opened)
-        self.settings.setValue("ui/gameSettingsOpen", opened)
-        self._summarise_choices()
-
-    def _summarise_choices(self):
-        """What differs from the defaults, so a folded section still says what a launch will use."""
-        recipe = recipe_for(self.selected)
-        picked = self._layer_choices(self.selected)
-        changed = [
-            f"{choice.label}: {choice.option(picked[choice.key]).label}"
-            for choice in (recipe.choices if recipe is not None else ())
-            if choice.option(picked[choice.key]) is not choice.options[0]
-        ]
-        if not changed:
-            text = "Defaults"
-        elif len(changed) <= 2:
-            text = " · ".join(item.split(": ", 1)[1] for item in changed)
-        else:
-            text = f"{len(changed)} changed"
-        self.choices_summary.setText("" if self.choices_toggle.isChecked() else text)
-        self.choices_summary.setToolTip("\n".join(changed) or "Every game setting is at its default.")
-
-    def _save_choice(self, key: str, control: QComboBox | SegmentedControl):
-        self.settings.setValue(f"choices/{self.selected.key}/{key}", control.currentData())
-        self._summarise_choices()
 
     def _save_console_mode(self):
         self.settings.setValue(f"consoleMode/{self.selected.key}", self.console_mode.currentData())
@@ -1929,7 +1828,7 @@ class MainWindow(QMainWindow):
             "FSR upscaling and FSR 3 frame generation need AMD's FidelityFX SDK 2.4.0: 3 signed DLLs, about 83 MB, "
             "from AMD's own GitHub repository. They are AMD's files under AMD's MIT license, which is saved beside "
             "them, and each is checked against the copy the launcher was tested with.\n\n"
-            "Without them, turn the PC upscaler off in Game settings: the game then runs with its own upscaling."
+            "Without them, turn the layer's FSR upscaling off (for RAZDA4A ENGINE, add VICTORY_FSR_PC=0 to Launch options): the game then runs with its own upscaling."
         )
         download = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
@@ -2416,11 +2315,7 @@ class MainWindow(QMainWindow):
         recipe = recipe_for(project)
         if recipe is None:
             return
-        picked = self._layer_choices(project)
-        entries = [
-            *recipe.launch_env,
-            *(item for choice in recipe.choices for item in choice.option(picked.get(choice.key)).settings),
-        ]
+        entries = list(recipe.launch_env)
         if not entries:
             return
         dialog = QDialog(self)
@@ -2428,9 +2323,7 @@ class MainWindow(QMainWindow):
         dialog.resize(560, 520)
         layout = QVBoxLayout(dialog)
         layout.addWidget(label(
-            f"{project.name} launches with these {len(entries)} settings from its upstream launcher"
-            + (" and your game settings" if recipe.choices else "")
-            + ". To change one, add it with a new value to Launch options, such as VICTORY_LOG=warn.",
+            f"{project.name} launches with these {len(entries)} settings from its upstream launcher. To change one, add it with a new value to Launch options, such as VICTORY_LOG=warn.",
             "muted", wrap=True,
         ))
         try:
@@ -2500,7 +2393,6 @@ class MainWindow(QMainWindow):
             warm_jobs=jobs if uses_layer else None,
             warm_first=action == "launch" and self.warm_before_launch.isChecked() and self._needs_warmup(projects[0], game),
             install_tools=install_tools, dlss=dlss, amd=amd,
-            choices=self._layer_choices(projects[0]) if uses_layer else None,
             # Only a warm-up started here makes pipelines: a launch should not wait for all of them first.
             warm_pipelines=action == "warm" and self.warm_pipelines.isChecked(),
             bundle_folder=bundle_folder,

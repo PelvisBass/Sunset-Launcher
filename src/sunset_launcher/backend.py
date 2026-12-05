@@ -958,27 +958,12 @@ class Library:
         self, project: Project, recipe: Recipe, template: Sequence[str], game: Path,
         proton: ProtonInstall | None, runner: Runner, *, prepared_prefix: Path | None, options: str,
         console_mode: str | None, extra_args: Sequence[str] | None = None, extra_env: dict[str, str] | None = None,
-        proton_verb: str = "run", settings_as_args: bool = False, choices: dict[str, str] | None = None,
-        choice_args: bool = False, written: frozenset[str] = frozenset(),
+        proton_verb: str = "run", settings_as_args: bool = False,
     ) -> tuple[list[str], dict[str, str] | None, Path]:
-        """Build a launch-style command with the runtime, cache and setting environment a launch uses.
-
-        written: settings already written into the in-game menu's file, left out of the settings passed here.
-        choice_args: the picked options' arguments go before extra_args too (a warm-up that takes them).
-        """
+        """Build a launch-style command with the runtime, cache and setting environment a launch uses."""
         option_env, option_args = parse_launch_options(options)
         user_settings = dict(option_env)
-        picked = [choice.option((choices or {}).get(choice.key)) for choice in recipe.choices]
-        # The picked settings count as the layer's own; their arguments go to the launch command only.
-        launch_env = tuple(
-            (key, value) for key, value in (*recipe.launch_env, *(item for option in picked for item in option.settings))
-            if key not in written
-        )
-        if extra_args is None:
-            picked_args = [arg for option in picked for arg in option.args]
-            option_args = [*option_args, *picked_args] if recipe.choice_args_last else [*picked_args, *option_args]
-        elif choice_args:
-            extra_args = [*(arg for option in picked for arg in option.args), *extra_args]
+        launch_env = recipe.launch_env
         if (settings_as_args and recipe.settings_arg) or recipe.settings_words:
             # The user's entries come after the layer's, so they win.
             prefix = recipe.setting_prefix
@@ -1006,6 +991,8 @@ class Library:
                     if arg == "--console" or arg.startswith("--console="):
                         raise OperationError("Choose the console mode in the selector and remove --console from Launch options.")
             values["console_mode"] = mode
+            if extra_args is None and (console_args := dict(recipe.console_args).get(mode)):
+                option_args = [*console_args, *option_args]
             if recipe.console_env and (device := dict(recipe.console_env_values).get(mode)):
                 extra_env = {recipe.console_env: device, **(extra_env or {})}
         command = expand_command(template, values, option_args if extra_args is None else extra_args)
@@ -1120,74 +1107,24 @@ class Library:
         if recipe.fidelityfx and amd:
             self._fetch(downloads.FIDELITYFX, runner, timeout=120)
 
-    def menu_file(self, project: Project, recipe: Recipe) -> Path | None:
-        """Where the layer's in-game menu saves its settings: inside the Proton prefix, or on Windows itself."""
-        if not recipe.menu_file:
-            return None
-        if recipe.runtime == "proton":
-            local = self.prefix(project) / "drive_c/users/steamuser/AppData/Local"
-        elif local_app_data := os.environ.get("LOCALAPPDATA"):
-            local = Path(local_app_data)
-        else:
-            return None
-        return local / recipe.menu_file
-
-    def _apply_menu_choices(
-        self, project: Project, recipe: Recipe, runner: Runner, choices: dict[str, str] | None,
-    ) -> frozenset[str]:
-        """Take the in-game menu's saves for the launcher's game settings out, so the launcher's picks apply, and
-        write the picked values of the menu's own keys in their place, as the menu saves them: an empty value is the
-        switch unset, which a setting passed to the layer cannot say. Returns the keys written."""
-        path = self.menu_file(project, recipe)
-        if path is None or not recipe.menu_keys:
-            return frozenset()
-        picked = {
-            key: value
-            for choice in recipe.choices
-            for key, value in choice.option((choices or {}).get(choice.key)).settings
-            if key in recipe.menu_keys
-        }
-        lines: list[str] = []
-        if path.is_file():
-            # newline="": the file keeps its own line endings (\r\n from the game's menu).
-            with path.open(encoding="utf-8", errors="replace", newline="") as file:
-                lines = file.read().splitlines(keepends=True)
-        elif not picked or not path.parent.is_dir():
-            # No menu file and no folder of the layer's yet (it makes its folder at its first start, and a renamed
-            # layer moves its old one there): the settings go to the layer this time.
-            return frozenset()
-        kept = [line for line in lines if line.split("=", 1)[0].strip() not in recipe.menu_keys]
-        if kept and not kept[-1].endswith(("\n", "\r")):
-            kept[-1] += "\r\n"
-        written = [f"{key}={value}\r\n" for key, value in picked.items()]
-        if kept != lines or written:
-            with path.open("w", encoding="utf-8", newline="") as file:
-                file.write("".join(kept + written))
-        if removed := len(lines) - len(kept):
-            runner.output(f"Game settings from the launcher replace {removed} saved by the in-game menu.\n")
-        return frozenset(picked)
-
     def launch(
         self, project: Project, raw_game: str, proton: ProtonInstall | None,
         runner: Runner, *, prepared_prefix: Path | None = None, options: str = "", console_mode: str | None = None,
-        choices: dict[str, str] | None = None,
     ) -> None:
         recipe = self._require_recipe(project)
         if self.revision(project) is None:
             raise OperationError("Build this project successfully before launching.")
         game = self.game_path(project, raw_game)
-        written = self._apply_menu_choices(project, recipe, runner, choices)
         command, env, cwd = self._invocation(
             project, recipe, recipe.command, game, proton, runner,
             prepared_prefix=prepared_prefix, options=options, console_mode=console_mode, settings_as_args=True,
-            choices=choices, written=written,
         )
         runner.run(command, cwd, env=env)
 
     def warm_up(
         self, project: Project, raw_game: str, proton: ProtonInstall | None, runner: Runner, *,
         prepared_prefix: Path | None = None, options: str = "", console_mode: str | None = None,
-        jobs: int | None = None, choices: dict[str, str] | None = None, pipelines: bool = False,
+        jobs: int | None = None, pipelines: bool = False,
     ) -> str:
         """Run the layer's own shader warm-up for the game and return the warmed revision.
 
@@ -1217,12 +1154,10 @@ class Library:
         for template in templates:
             if template is recipe.warmup_pipelines:
                 runner.output("\nMaking the GPU pipelines earlier runs recorded…\n")
-            # A pipeline warm-up that takes the game settings makes the pipelines for them, as the launch would.
-            takes_choices = template is recipe.warmup_pipelines and recipe.warmup_pipelines_choices
             command, env, cwd = self._invocation(
                 project, recipe, template, game, proton, runner, prepared_prefix=prepared_prefix,
                 options=options, console_mode=console_mode, extra_args=extra_args, extra_env=dict(extra_env),
-                proton_verb="runinprefix", choices=choices, settings_as_args=takes_choices, choice_args=takes_choices,
+                proton_verb="runinprefix",
             )
             runner.run(command, cwd, env=env)
         return revision

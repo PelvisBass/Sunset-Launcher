@@ -98,53 +98,36 @@ class DesktopTests(unittest.TestCase):
                 window.close()
 
     @patch.object(Library, "revision", lambda self, project: "a" * 40)  # Every layer installed
-    def test_game_settings_are_picked_saved_and_sent_with_a_launch(self):
-        from PySide6.QtWidgets import QComboBox
-
+    def test_the_console_is_picked_saved_and_sent_with_a_launch(self):
         with TemporaryDirectory() as directory, patch.object(sys, "platform", "win32"):
             data = Path(directory)
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 window.show()
-                window.rows["nvidia_rt"].click()
-                self.assertFalse(window.choices_section.isHidden())
-                self.assertTrue(window.console_mode_box.isHidden())
-                # Folded at first, with a summary in its place.
-                self.assertTrue(window.choices_box.isHidden())
-                self.assertEqual(window.choices_summary.text(), "Defaults")
-                window.choices_toggle.click()
-                self.assertFalse(window.choices_box.isHidden())
-                self.assertEqual(window.choices_summary.text(), "")
-                controls = window.choice_controls
-                # PLAY.cmd's questions, then every other row of the fork's F1 menu.
-                self.assertEqual(len(controls), len(recipe_for(window.selected).choices))
-                self.assertGreater(len(controls), 40)
-                self.assertNotIsInstance(controls["console"], QComboBox)  # Two options: buttons
-                self.assertEqual((controls["console"].currentData(), controls["dlss"].currentData()), ("series-x", "quality"))
-                for key, value in (("console", "series-s"), ("dlss", "performance"), ("rt", "on")):
-                    index = controls[key].findData(value)
-                    controls[key].setCurrentIndex(index)
-                    controls[key].activated.emit(index)
+                window.rows["cool_fox"].click()
+                # Game settings are the layer's own: only the console and Launch options are here.
+                self.assertFalse(hasattr(window, "choices_section"))
+                self.assertFalse(window.console_mode_box.isHidden())
+                self.assertEqual(window.console_mode.currentData(), "series-x")
+                index = window.console_mode.findData("series-s")
+                window.console_mode.setCurrentIndex(index)
+                window.console_mode.activated.emit(index)
                 game = data / "game.exe"
                 game.touch()
                 window.game.setText(str(game))
                 with patch.object(window, "_begin_job") as begin:
                     window._start((window.selected,), "launch")
-                picked = begin.call_args.args[0].choices
-                self.assertEqual((picked["console"], picked["dlss"], picked["rt"], picked["speed"]),
-                                 ("series-s", "performance", "on", "fast"))
-                window.choices_toggle.click()
-                self.assertTrue(window.choices_box.isHidden())
-                self.assertEqual(window.choices_summary.text(), "3 changed")
-                self.assertIn("DLSS: Performance", window.choices_summary.toolTip())
+                self.assertEqual(begin.call_args.args[0].console_mode, "series-s")
             finally:
                 window.close()
             # Saved for next time.
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
+                window.rows["cool_fox"].click()
+                self.assertEqual(window.console_mode.currentData(), "series-s")
+                # The Darner family's console is its F1 menu's.
                 window.rows["nvidia_rt"].click()
-                self.assertEqual(window.choice_controls["dlss"].currentData(), "performance")
-                self.assertTrue(window.choices_box.isHidden())  # Folded state is remembered too
+                self.assertTrue(window.console_mode_box.isHidden())
             finally:
                 window.close()
 
