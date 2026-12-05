@@ -555,7 +555,12 @@ class Library:
         def git(*args: str, timeout: float | None = None) -> str:
             return runner.run(("git", *args), source, env=env, capture=True, timeout=timeout)
 
-        self._check_origin(project, git("config", "--get", "remote.origin.url"), git, runner)
+        origin = self._origin(git)
+        if not origin:
+            # Imported from a zip: its next build moves it to the repository's history, whatever the tip is.
+            output = git("ls-remote", "--quiet", "--exit-code", "--", project.repository, "HEAD", timeout=15)
+            return UpdateCheck(output.split("\t", 1)[0].strip(), "Update available")
+        self._check_origin(project, origin, git, runner)
         try:
             branch = git("symbolic-ref", "--quiet", "HEAD")
         except Cancelled:
@@ -585,9 +590,23 @@ class Library:
         status = "Upstream diverged" if ahead and behind else "Local build ahead" if ahead else "Update available"
         return UpdateCheck(revision, status)
 
+    @staticmethod
+    def _origin(git: Callable[..., str]) -> str:
+        """The checkout's origin, or "" for one with none (imported from a zip before its layer had a repository)."""
+        try:
+            return git("config", "--get", "remote.origin.url").strip()
+        except Cancelled:
+            raise
+        except OperationError:
+            return ""
+
     def _check_origin(self, project: Project, origin: str, git: Callable[..., str], runner: Runner) -> None:
         """Accept the catalog's origin, and move a checkout from an earlier upstream address to it."""
         if self._matches_origin(origin, project.repository):
+            return
+        if not origin:
+            runner.output(f"{project.name} now comes from {project.repository}. Adding it to the imported checkout.\n")
+            git("remote", "add", "origin", project.repository)
             return
         if any(self._matches_origin(origin, previous) for previous in project.previous_repositories):
             runner.output(f"{project.name} moved to {project.repository}. Updating the checkout's origin.\n")
@@ -773,11 +792,13 @@ class Library:
 
         # A checkout of an earlier upstream address moves to the new one on any build: a layer that was renamed there
         # (new artifact, new history) would otherwise build its old sources under the new recipe.
-        moved = (not cloned and bool(project.previous_repositories)
-                 and self._moved(project, git("config", "--get", "remote.origin.url", capture=True)))
+        # So does a checkout imported from a zip, which has no origin, once its layer has a repository.
+        origin = "" if cloned or project.bundle else self._origin(lambda *args: git(*args, capture=True))
+        moved = not cloned and not project.bundle and bool(project.repository) and (
+            not origin or (bool(project.previous_repositories) and self._moved(project, origin)))
         update = update or moved
         if update and not cloned:
-            self._check_origin(project, git("config", "--get", "remote.origin.url", capture=True), git, runner)
+            self._check_origin(project, origin, git, runner)
             changed = git("status", "--porcelain", "--untracked-files=no", "--ignore-submodules=untracked", capture=True)
             if changed:
                 raise OperationError("The checkout has local tracked changes. Commit or stash them before updating.")

@@ -771,11 +771,12 @@ WHIPLASH_AMD_RECIPES = {
 }
 
 
-# CNF's larp: a VIctory fork handed out as two zips, src.zip (the source, in a src folder with a .larp-root marker)
-# and larp.zip (the program as its team built it, with no top folder: bin\larp.exe beside its launch scripts). Both
-# are imported from their extracted folders, as Whiplash's zip is. Its settings are the F10 menu's, saved in its data
-# folder (a LARP_ variable in Launch options fixes one for the run). The title gets -skipToIIS, as its launch.ps1
-# passes unless asked for the intro.
+# CNF's larp: a VIctory fork. Its source is on GitHub (it was first handed out as src.zip, whose imported checkouts
+# move to the repository on their next build); larp.zip, the program as its team built it (no top folder:
+# bin\larp.exe beside its launch scripts), is imported from its extracted folder, as Whiplash's zip is. Its settings
+# are the F10 menu's, saved in its data folder (a LARP_ variable in Launch options fixes one for the run). The title
+# gets -skipToIIS, as its launch.ps1 passes unless asked for the intro.
+LARP_REPOSITORY = "https://github.com/gamingwithhomie/larp"
 LARP_LAUNCH = ("{artifact}", "run", "{game}", "--execute", "--console", "{console_mode}", "{options}", "--", "-skipToIIS")
 LARP_OPTIONS = "e.g. --card-budget 6000 LARP_DLSS_PRESET=K · larp's own options"
 
@@ -793,7 +794,7 @@ LARP_COMMON = dict(
     console_modes=VICTORY_CONSOLES,
 )
 LARP_REQUIREMENTS = ("An NVIDIA card with a current driver, as larp's team says; AMD cards get FSR.",)
-# Built from src.zip: shaders/replace's HLSL is compiled with dxc into target/shader-replace, which larp finds beside
+# Built from source: shaders/replace's HLSL is compiled with dxc into target/shader-replace, which larp finds beside
 # a cross-built exe but not beside a Windows one, so it is named. DLSS and FSR come from the launcher's downloads.
 LARP_SOURCE_COMMON = dict(
     **LARP_COMMON,
@@ -967,15 +968,12 @@ PROJECTS = (
     Project(
         key="cnf",
         name="CNF (larp)",
-        description="CNF's larp, a VIctory fork for NVIDIA cards with DLSS, FSR and frame generation, built from its src.zip.",
-        repository="",
-        setup_url="",
+        description="CNF's larp, a VIctory fork for NVIDIA cards with DLSS, FSR and frame generation, built from its source.",
+        repository=LARP_REPOSITORY,
+        setup_url=f"{LARP_REPOSITORY}#building-from-source",
         recipes=LARP_SOURCE_RECIPES,
         game_input="file",
         accent="#f2c14e",
-        bundle="src",
-        bundle_name="CNF source",
-        bundle_marker=".larp-root",
     ),
     Project(
         key="cnf_package",

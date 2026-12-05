@@ -14,7 +14,7 @@ from unittest.mock import patch
 from sunset_launcher import backend
 from sunset_launcher.backend import (
     Library, OperationError, Runner, SetupRequired, WarmupProgress, expand_command, parse_launch_options,
-    parse_warmup_progress, recipe_for,
+    parse_warmup_progress, recipe_for, UpdateCheck,
     split_windows_options,
 )
 from sunset_launcher.catalog import PROJECTS, Recipe, Step
@@ -389,22 +389,16 @@ class LibraryTests(unittest.TestCase):
         self.assertNotEqual(second, first)
         self.assertEqual(self.git(source, "rev-list", "--count", "HEAD"), "2")
 
-    def test_cnf_imports_its_built_package_or_its_source_and_names_its_folders(self):
+    def test_cnf_imports_its_built_package_or_builds_its_repository_and_names_its_folders(self):
         downloads = self.root / "Downloads"
         package = downloads / "larp-unpacked"  # larp.zip has no top folder: any name is taken
         (package / "bin" / "dlss").mkdir(parents=True)
         (package / "bin" / "larp.exe").write_bytes(b"MZ built by the team")
         (package / "series-x.cmd").write_text("@echo off\n", encoding="utf-8")
-        source_zip = downloads / "src"
-        source_zip.mkdir()
-        (source_zip / ".larp-root").write_text("marker\n", encoding="utf-8")
         built, source = (next(project for project in PROJECTS if project.key == key) for key in ("cnf_package", "cnf"))
         self.assertEqual(self.library.bundle_root(built, package), package)
         self.assertIsNone(self.library.bundle_root(built, downloads))
-        self.assertEqual(self.library.bundle_root(source, downloads), source_zip)
-        self.assertEqual(self.library.bundle_root(source, source_zip), source_zip)
-        self.assertEqual(self.library.bundle_root(source, package), source_zip)  # beside the package's folder
-        self.assertIsNone(self.library.bundle_root(source, self.root))
+        self.assertEqual((source.repository, source.bundle), ("https://github.com/gamingwithhomie/larp", ""))
 
         runner = Runner(self.output.append)
         self.assertTrue(self.library.import_bundle(built, package, runner))
@@ -821,6 +815,27 @@ class LibraryTests(unittest.TestCase):
         (moved / "game_runner.py").write_text("import sys\nprint('later', sys.argv[1])\n", encoding="utf-8")
         self.git(moved, "commit", "-qam", "Later")
         self.assertEqual(self.build(update=True), self.git(moved, "rev-parse", "HEAD"))
+
+    def test_a_checkout_imported_from_a_zip_moves_to_the_layers_new_repository(self):
+        # Its first source came as a zip (as CNF's src.zip did): a local checkout with no origin.
+        extracted = self.root / "Downloads" / "zipped"
+        shutil.copytree(self.origin, extracted, ignore=shutil.ignore_patterns(".git"))
+        zipped = replace(self.project, repository="", bundle="zipped", bundle_name="Fixture", bundle_marker="build.py")
+        runner = Runner(self.output.append)
+        self.assertTrue(self.library.import_bundle(zipped, extracted.parent, runner))
+        imported = self.library.build(zipped, False, runner)
+        source = self.library.source(self.project)
+        (source / "untracked.cache").write_text("kept", encoding="utf-8")
+        # Then the layer gets a repository: an update is offered, and its next build moves to the repository.
+        tip = self.git(self.origin, "rev-parse", "HEAD")
+        self.assertEqual(self.library.check_update(self.project, runner), UpdateCheck(tip, "Update available"))
+        self.assertEqual(self.library.build(self.project, False, runner), tip)
+        self.assertNotEqual(imported, tip)
+        self.assertEqual(self.git(source, "config", "--get", "remote.origin.url"), self.project.repository)
+        self.assertTrue(self.git(source, "rev-parse", "--abbrev-ref", "@{upstream}").startswith("origin/"))
+        self.assertEqual((source / "untracked.cache").read_text(encoding="utf-8"), "kept")
+        self.assertTrue(any("now comes from" in line for line in self.output))
+        self.assertEqual(self.library.check_update(self.project, runner).status, "Up to date")
 
     def test_a_project_on_another_branch_is_cloned_and_updated_on_it(self):
         self.git(self.origin, "checkout", "-q", "-b", "dev")
