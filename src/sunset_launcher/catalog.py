@@ -1287,6 +1287,117 @@ XMEM_RECIPES = {
     ),
 }
 
+XMEM_NVIDIA_REPOSITORY = "https://github.com/CrumbleCode/VIctory-xmem-Nvidia"
+# VIctory-xmem on Linux with an NVIDIA RTX card: NVIDIA's open kernel modules export the driver's memory as a dma-buf,
+# and a Vulkan layer of its own (nvidia/um-layer, built into deps/ and named only in run.sh's environment) maps it
+# at the title's addresses, so title memory is not copied every frame. setup.sh builds vkd3d-proton, that layer, a
+# wineserver, the Windows SDK (through xwin) and VIctory; run.sh runs it as xmem's does. Ray tracing is off by default
+# there (VICTORY_BVH_BUILDER=1 turns it on), and AMD's FSR 4 path is left out: it needs AMD's driver files.
+XMEM_NVIDIA_CHOICES = (
+    XMEM_CHOICES[0],
+    Choice("render_scale", "Render scale", (
+        Option("default", "The title's (2/3)"),
+        Option("1.0", "Full (1.0)", settings=(("VICTORY_RENDER_SCALE", "1.0"),)),
+        Option("0.85", "0.85", settings=(("VICTORY_RENDER_SCALE", "0.85"),)),
+        Option("0.75", "0.75", settings=(("VICTORY_RENDER_SCALE", "0.75"),)),
+        Option("0.5", "0.5 (17-24 % faster, softer)", settings=(("VICTORY_RENDER_SCALE", "0.5"),)),
+    ), tip="The title's own upscaler's scale (VICTORY_RENDER_SCALE). 0.5 is 1280 × 720 inside 2560 × 1440."),
+    next(choice for choice in XMEM_CHOICES if choice.key == "upscaler"),
+    next(choice for choice in XMEM_CHOICES if choice.key == "fullscreen"),
+    Choice("rt", "Ray tracing", (
+        Option("off", "Off (a light estimate stands in)"),
+        Option("on", "On", settings=(("VICTORY_BVH_BUILDER", "1"),)),
+    ), tip="The title's ray tracing, off in run.sh since 4 December: about 4-6 fps more without it, and some dark "
+           "rooms get an orange haze (VICTORY_BVH_BUILDER=1 turns it on)."),
+    Choice("rt_skinning", "Skinning for ray tracing", (
+        Option("keep", "Kept"),
+        Option("skip", "Left out with ray tracing off", settings=(("VICTORY_SKIP_RT_SKINNING", "1"),)),
+    ), tip="VICTORY_SKIP_RT_SKINNING: with ray tracing off, the skinning that only feeds the structure builder "
+           "left out. Not measured upstream yet."),
+    Choice("small_textures", "Small textures", (
+        Option("4k", "At 4 KiB steps"),
+        Option("64k", "At 64 KiB steps", settings=(("VICTORY_POOL_SMALL", "0"),)),
+    ), tip="VICTORY_POOL_SMALL: about 1 GB more room for textures and fewer grey surfaces at 4 KiB (the default)."),
+    Choice("small_apart", "Small texture blocks", (
+        Option("apart", "Their own blocks"),
+        Option("shared", "Shared with the others", settings=(("VICTORY_POOL_SMALL_APART", "0"),)),
+    ), tip="VICTORY_POOL_SMALL_APART, with small textures at 4 KiB."),
+    Choice("fullest", "Texture block order", (
+        Option("first", "First with room"),
+        Option("fullest", "Fullest with room", settings=(("VICTORY_POOL_FULLEST", "1"),)),
+    ), tip="VICTORY_POOL_FULLEST: upstream measured no gain."),
+    Choice("pool_move", "Move textures out of emptying blocks", (
+        Option("off", "Off"),
+        Option("on", "On", settings=(("VICTORY_POOL_MOVE", "1"),)),
+    ), tip="VICTORY_POOL_MOVE: fewer grey slots, at the cost of uploading again."),
+    Choice("waiting", "Textures still waiting", (
+        Option("neutral", "Neutral texture"),
+        Option("tiny", "A tiny copy of their own", settings=(("VICTORY_NO_NEUTRAL", "1"),)),
+        Option("last", "What the slot showed before", settings=(("VICTORY_HELD_NEUTRAL", "0"),)),
+    ), tip="What a texture slot shows until its texture is on the card (VICTORY_NO_NEUTRAL=1, VICTORY_HELD_NEUTRAL=0)."),
+    Choice("gpu_written", "Textures the GPU wrote", (
+        Option("kept", "Kept"),
+        Option("overwrite", "Overwritten by uploads", settings=(("VICTORY_KEEP_GPU_WRITTEN", "0"),)),
+    ), tip="VICTORY_KEEP_GPU_WRITTEN=0 brings back the \"confetti\" on faces and shirts."),
+    Choice("pair_meet", "Waves that meet in branches", (
+        Option("pairs", "Meet in pairs"),
+        Option("wave64", "Keep waves of 64", settings=(("VICTORY_PAIR_MEET", "0"),)),
+    ), tip="VICTORY_PAIR_MEET=0: waves of 64, which NVIDIA refuses."),
+    Choice("prepare", "Known pipelines at the start", (
+        Option("prepare", "Prepare"),
+        Option("skip", "Skip", settings=(("VICTORY_PREPARE", "0"),)),
+    ), tip="VICTORY_PREPARE=0 starts without preparing the known pipelines (hours the first time on NVIDIA)."),
+    next(choice for choice in XMEM_CHOICES if choice.key == "bink"),
+    Choice("auto_enter", "Account screen", (
+        Option("off", "Press Enter yourself"),
+        Option("pad", "Pass it by itself", settings=(("AUTO_ENTER", "1"),)),
+        Option("xtest", "Pass it with X11 key events", settings=(("AUTO_ENTER", "xtest"),)),
+    ), tip="AUTO_ENTER, where Enter does not reach the account screen."),
+    next(choice for choice in XMEM_CHOICES if choice.key == "mute"),
+)
+XMEM_NVIDIA_RECIPES = {
+    "linux": Recipe(
+        dependencies=(
+            "bash", "curl", "unzip", "tar", "xz", "python3", "ninja", "glslangValidator", "clang-cl", "lld-link",
+            "llvm-lib", "x86_64-w64-mingw32-gcc", "x86_64-w64-mingw32-strip", "widl", "cargo", "rustup", "cc",
+            "systemd-run", "unshare",
+        ),
+        steps=(
+            # Without a terminal setup.sh stops to ask for Microsoft's license for the Windows SDK; upstream xmem's
+            # setup.sh accepts it through xwin without asking. The launcher's requirements say so.
+            Step(("env", "ACCEPT_MS_LICENSE=1", "bash", "setup.sh"),
+                 "Build vkd3d-proton, the NVIDIA layer, wineserver and VIctory (setup.sh)"),
+        ),
+        artifact="target/x86_64-pc-windows-msvc/release/victory.exe",
+        command=(*XMEM_RUN, "play", "CONSOLE={console_mode}", "{options}"),
+        runtime="managed",
+        requirements=(
+            "An NVIDIA RTX card with 12 GB or more, NVIDIA's open kernel modules (driver 615 or 620.73; not "
+            "620.70.x) and Resizable BAR on. `run.sh doctor` in the build folder checks all of it.",
+            "Install Rust with rustup, LLVM 19 or newer (clang-cl, lld-link, llvm-lib), MinGW-w64 with widl, ninja, "
+            "glslangValidator, a C compiler, curl, unzip, xz and Python 3 with venv. setup.sh names what is missing.",
+            "The build fetches the Windows SDK and MSVC with xwin, which accepts Microsoft's license for them.",
+            "It runs through a Steam Proton it finds (GE-Proton, Proton - Experimental or proton-cachyos), else the "
+            "system Wine. It needs systemd-run --user and unprivileged user namespaces (unshare).",
+        ),
+        launch_note=(
+            "For NVIDIA RTX cards. Choose the game's dump folder (or its executable). The first launch prepares "
+            "every pipeline before the game opens, which takes hours on NVIDIA; launch again to resume. Close the "
+            "game from its window so the driver keeps its shader cache. Saves, caches and logs stay in local/."
+        ),
+        options_hint="e.g. VICTORY_UM_CARD_KEEP_MB=6144 · other run.sh VAR=value settings",
+        launch_url=f"{XMEM_NVIDIA_REPOSITORY}#run",
+        rust_target="x86_64-pc-windows-msvc",
+        settings_words=True,
+        console_modes=("series-x", "series-s"),
+        choices=XMEM_NVIDIA_CHOICES,
+        warmup=(*XMEM_RUN, "shaders", "{options}"),
+        warmup_progress="count",
+        warmup_pipelines=(*XMEM_RUN, "warm", "{options}"),
+    ),
+}
+
+
 
 MIRANDA_REPOSITORY = "https://github.com/OBERON-gg/miranda"
 # A VIctory-NVIDIA fork with its history kept, at work on picture faults and memory. Its `play` takes the same
@@ -1601,6 +1712,16 @@ PROJECTS = (
         recipes=XMEM_RECIPES,
         game_input="either",
         accent="#ff8f7a",
+    ),
+    Project(
+        key="xmem_nvidia",
+        name="VIctory xmem for NVIDIA",
+        description="VIctory-xmem for NVIDIA RTX cards on Linux: a Vulkan layer maps the driver's memory at the title's addresses.",
+        repository=XMEM_NVIDIA_REPOSITORY,
+        setup_url=f"{XMEM_NVIDIA_REPOSITORY}#run",
+        recipes=XMEM_NVIDIA_RECIPES,
+        game_input="either",
+        accent="#76b900",
     ),
     Project(
         key="razda4a",

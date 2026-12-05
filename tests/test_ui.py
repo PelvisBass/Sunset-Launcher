@@ -347,7 +347,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["cool_fox", "xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
+                                 ["cool_fox", "xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
                 window.project_list.move_row(window.rows["xcl"], 0)
                 window.project_list.move_row(window.rows["cool_fox"], len(window.rows))
                 self.assertEqual(window.selected.key, "xcl")
@@ -357,7 +357,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd", "cool_fox"])
+                                 ["xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd", "cool_fox"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
                     # The Whiplash layers come from a zip: a newer one is imported with their own Update.

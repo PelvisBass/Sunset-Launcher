@@ -44,13 +44,13 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "managed", "proton", "proton", "proton", "proton", "managed", "proton", "proton", "proton", "proton", "proton"],
+                ["proton", "managed", "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
                 {project.key: recipe_for(project) and recipe_for(project).runtime for project in PROJECTS},
                 {"xcl": "native", "tuxbox": None, "cool_fox": "native", "foxhound": "native", "nvidia": "native",
-                 "tuff": "native", "xmem": None, "razda4a": "native",
+                 "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -120,7 +120,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(kinds, {
             "xcl": {"total"}, "tuxbox": {"none"}, "cool_fox": {"count"}, "foxhound": {"count"}, "nvidia": {"count"},
             "tuff": {"count"}, "razda4a": {"count"},
-            "xmem": {"count"}, "miranda": {"count"}, "nvidia_rt": {"count"}, "whiplash_nvidia": {"count"}, "whiplash_amd": {"count"},
+            "xmem": {"count"}, "xmem_nvidia": {"count"}, "miranda": {"count"}, "nvidia_rt": {"count"}, "whiplash_nvidia": {"count"}, "whiplash_amd": {"count"},
         })
         values = {"artifact": "layer.exe", "game": "Game.exe", "game_dir": "Games", "venv_python": "python"}
         self.assertEqual(expand_command(recipe_for_host("xcl", "linux").warmup, values),
@@ -209,6 +209,7 @@ class RecipeTests(unittest.TestCase):
             "tuff": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "miranda": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "xmem": ["env", "GAME=Games", "bash", "run.sh", "play", "CONSOLE=series-s", "--flag", "value"],
+            "xmem_nvidia": ["env", "GAME=Games", "bash", "run.sh", "play", "CONSOLE=series-s", "--flag", "value"],
             "nvidia_rt": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "whiplash_nvidia": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "whiplash_amd": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
@@ -656,6 +657,29 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(all(command[1] == f"GAME={dump}" and command[-1] == "VICTORY_BVH_HARDWARE=0"
                             and "--jobs" not in command for command in commands))
 
+    def test_xmem_nvidia_runs_its_own_scripts_with_ray_tracing_off_by_default(self):
+        project = next(project for project in PROJECTS if project.key == "xmem_nvidia")
+        self.assertEqual(project.repository, "https://github.com/CrumbleCode/VIctory-xmem-Nvidia")
+        self.assertEqual(set(project.recipes), {"linux"})
+        recipe = project.recipes["linux"]
+        self.assertEqual([step.command for step in recipe.steps], [("env", "ACCEPT_MS_LICENSE=1", "bash", "setup.sh")])
+        self.assertNotIn("fsr_4k", [choice.key for choice in recipe.choices])
+        runner = Runner(self.output.append)
+        dump = self.game.parent
+        with (
+            patch.object(sys, "platform", "linux"),
+            patch.object(self.library, "revision", return_value="fixture"),
+            patch.object(runner, "run") as run,
+        ):
+            self.library.launch(project, str(dump), None, runner, console_mode="series-x", choices={})
+            self.assertEqual(run.call_args.args[0][6:], ["VICTORY_OUTPUT=2560x1440"])
+            self.library.launch(project, str(dump), None, runner, console_mode="series-x",
+                                choices={"rt": "on", "render_scale": "0.5", "waiting": "tiny", "auto_enter": "pad"})
+            command, env = run.call_args.args[0], run.call_args.kwargs["env"]
+        self.assertEqual(command[:6], ["env", f"GAME={dump}", "bash", "run.sh", "play", "CONSOLE=series-x"])
+        self.assertEqual(set(command[6:]), {"VICTORY_OUTPUT=2560x1440", "VICTORY_RENDER_SCALE=0.5", "VICTORY_BVH_BUILDER=1", "VICTORY_NO_NEUTRAL=1"})
+        self.assertEqual(env["AUTO_ENTER"], "1")
+
     def test_miranda_adds_its_launchers_switches_and_experiments(self):
         project = next(project for project in PROJECTS if project.key == "miranda")
         self.assertEqual(project.repository, "https://github.com/OBERON-gg/miranda")
@@ -733,7 +757,7 @@ class LibraryTests(unittest.TestCase):
         first, second = (call.kwargs["env"] for call in run.call_args_list)
         self.assertEqual(first["VICTORY_PIPELINE_SLOW_WORKERS"], second["VICTORY_PIPELINE_SLOW_WORKERS"])
         kinds = {project.key: bool(project.recipes[next(iter(project.recipes))].warmup_pipelines) for project in PROJECTS}
-        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "foxhound", "nvidia", "tuff", "xmem", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
+        self.assertEqual([key for key, has in kinds.items() if has], ["cool_fox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
 
     def test_warm_up_runs_with_the_launch_environment_and_worker_count(self):
         revision = self.build()
