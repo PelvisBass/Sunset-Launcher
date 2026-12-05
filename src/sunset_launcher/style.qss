@@ -2,7 +2,7 @@ QWidget {
     color: #f4edf7;
     font-size: 13px;
 }
-QMainWindow, QStackedWidget, QScrollArea, #libraryPage, #activityPage, #installPage, #warmupPage {
+QMainWindow, QStackedWidget, QScrollArea, #libraryPage, #activityPage, #installPage, #warmupPage, #savesPage {
     background: #15111b;
 }
 QScrollArea { border: 0; }
@@ -124,6 +124,26 @@ QPlainTextEdit#log {
     font-family: monospace;
     selection-background-color: #654664;
 }
+QTreeWidget#saves {
+    background: #17101c;
+    border: 1px solid #3e2d46;
+    border-radius: 9px;
+    padding: 4px;
+    outline: 0;
+    alternate-background-color: #1c1522;
+    selection-background-color: #5d3b59;
+}
+QTreeWidget#saves::item { padding: 6px 4px; }
+QTreeWidget#saves::item:selected { background: #5d3b59; color: #fff4f8; }
+QHeaderView::section {
+    background: #201925;
+    color: #bdb0c6;
+    border: 0;
+    border-bottom: 1px solid #3e2d46;
+    padding: 6px 4px;
+    font-weight: 650;
+}
+QCheckBox { spacing: 8px; }
 QScrollBar:vertical { width: 10px; background: transparent; margin: 2px; }
 QScrollBar::handle:vertical { background: #624665; min-height: 30px; border-radius: 3px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }

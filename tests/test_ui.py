@@ -131,6 +131,45 @@ class DesktopTests(unittest.TestCase):
             finally:
                 window.close()
 
+    @patch.object(Library, "revision", lambda self, project: "a" * 40)  # Every layer installed
+    def test_the_saves_page_lists_saves_and_copies_one_to_another_layer(self):
+        from PySide6.QtWidgets import QInputDialog
+
+        from sunset_launcher import saves
+        from sunset_launcher.ui import SAVES_PAGE
+
+        title = "7952987A"
+        slot = f"saves/{saves.USER}/{saves.scid(title)}/Player~333dc56ddffd8ea0/v10/0"
+        with TemporaryDirectory() as directory:
+            data = Path(directory)
+            window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
+            try:
+                darner = next(project for project in window._installed_projects() if project.key == "nvidia")
+                larp = next(project for project in window._installed_projects() if project.key == "cnf")
+                source = window.library.save_data(darner) / title / slot
+                source.parent.mkdir(parents=True)
+                source.write_text("level 7", encoding="utf-8")
+                window._show_page(SAVES_PAGE)
+                page = window.saves_page
+                self.assertEqual(page.tree.topLevelItemCount(), 1)
+                row = page.tree.topLevelItem(0)
+                self.assertEqual((row.text(0), row.text(1)), ("Darner", title))
+                self.assertFalse(page.copy.isEnabled())
+                page.tree.setCurrentItem(row)
+                self.assertTrue(page.copy.isEnabled())
+                with (
+                    patch.object(QInputDialog, "getItem", return_value=(larp.name, True)),
+                    patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes),
+                ):
+                    page.copy.click()
+                copied = window.library.save_data(larp) / title / slot
+                self.assertEqual(copied.read_text(encoding="utf-8"), "level 7")
+                self.assertEqual(page.tree.topLevelItemCount(), 2)
+                # XCL keeps its saves where the launcher cannot see: it is not offered.
+                self.assertNotIn("xcl", [project.key for project, _ in page.layers()])
+            finally:
+                window.close()
+
     def test_newer_launcher_release_is_offered(self):
         from sunset_launcher import __version__
         from sunset_launcher.ui import latest_release
@@ -343,8 +382,11 @@ class DesktopTests(unittest.TestCase):
                                  ["xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd", "cool_fox"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
-                    # The Whiplash layers come from a zip: a newer one is imported with their own Update.
-                    start.assert_called_once_with(tuple(project for project in projects if not project.bundle), "update")
+                    # The Whiplash layers come from a zip: a newer one is imported with their own Update. Layers whose
+                    # upstream is gone have nothing to update from.
+                    start.assert_called_once_with(
+                        tuple(project for project in projects if not project.bundle and not project.upstream_unavailable),
+                        "update")
             finally:
                 window.close()
 
@@ -423,6 +465,7 @@ class DesktopTests(unittest.TestCase):
     def test_check_button_compares_built_projects_and_shows_upstream_commit(self):
         with TemporaryDirectory() as directory:
             window = MainWindow(Path(directory), scan_runtime=False, check_updates_on_startup=False)
+            window._select(next(item for item in window.project_list.projects() if item.key == "razda4a"))
             project = window.selected
             before, after = "a" * 40, "b" * 40
             try:
@@ -449,6 +492,7 @@ class DesktopTests(unittest.TestCase):
     def test_delete_requires_confirmation_and_refreshes_build_status(self):
         with TemporaryDirectory() as directory:
             window = MainWindow(Path(directory), scan_runtime=False, check_updates_on_startup=False)
+            window._select(next(item for item in window.project_list.projects() if item.key == "razda4a"))
             project = window.selected
             recipe = recipe_for(project)
             if recipe is None:

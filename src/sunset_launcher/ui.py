@@ -28,13 +28,14 @@ from .backend import (
     parse_launch_options, parse_warmup_progress, recipe_for,
 )
 from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects
+from .saves_ui import SavesPage
 from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
 from .proton import ProtonInstall, custom_proton, discover_proton, prepared_wine_prefix, proton_supported
 from .sysinfo import available_memory, process_tree_memory
 from .warmup import WarmupTracker, format_bytes, format_duration
 
-LIBRARY_PAGE, INSTALL_PAGE, CUSTOM_PAGE, WARMUP_PAGE, ACTIVITY_PAGE = range(5)
+LIBRARY_PAGE, INSTALL_PAGE, CUSTOM_PAGE, WARMUP_PAGE, SAVES_PAGE, ACTIVITY_PAGE = range(6)
 WARMUP_JOBS = (0, 2, 4, 8, 16)
 
 
@@ -828,6 +829,8 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self._install_page())
         self.pages.addWidget(self._custom_page())
         self.pages.addWidget(self._warmup_page())
+        self.saves_page = SavesPage(self.library, self._installed_projects, lambda: self.thread is not None, self._write_log)
+        self.pages.addWidget(self.saves_page)
         self.pages.addWidget(self._activity_page())
         self.memory_timer = QTimer(self)
         self.memory_timer.setInterval(1000)
@@ -889,7 +892,7 @@ class MainWindow(QMainWindow):
         layout.addSpacing(12)
 
         self.nav = QButtonGroup(self)
-        for index, title in enumerate(("Library", "Install", "Custom", "Warm-up", "Activity")):
+        for index, title in enumerate(("Library", "Install", "Custom", "Warm-up", "Saves", "Activity")):
             tab = NavButton(title)
             self.nav.addButton(tab, index)
             layout.addWidget(tab)
@@ -919,6 +922,8 @@ class MainWindow(QMainWindow):
         self.pages.setCurrentIndex(index)
         if index == WARMUP_PAGE:
             self._update_memory()
+        elif index == SAVES_PAGE:
+            self.saves_page.refresh()
 
     def _library_page(self) -> QWidget:
         page = QWidget()
@@ -2505,6 +2510,8 @@ class MainWindow(QMainWindow):
         installed_tools = self.worker is not None and self.worker.install_tools
         self.thread = None
         self.worker = None
+        if self.pages.currentIndex() == SAVES_PAGE:
+            self.saves_page.refresh()
         if installed_tools:
             self._refresh_build_tools()
         self._startup_check_running = False

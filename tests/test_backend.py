@@ -328,7 +328,7 @@ class LibraryTests(unittest.TestCase):
             runtime="native",
         )
         host = "windows" if sys.platform == "win32" else sys.platform
-        self.project = replace(PROJECTS[0], repository=self.origin.as_uri(), recipes={host: recipe})
+        self.project = replace(PROJECTS[0], repository=self.origin.as_uri(), recipes={host: recipe}, upstream_unavailable="")
         self.library = Library(self.root / "Launcher data")
         self.output = []
 
@@ -531,9 +531,12 @@ class LibraryTests(unittest.TestCase):
 
     def test_darner_takes_its_own_switches_under_its_new_names(self):
         project = next(project for project in PROJECTS if project.key == "nvidia")
-        # VIctory-NVIDIA, renamed Darner and moved to Codeberg; checkouts of the old address follow it.
-        self.assertEqual((project.name, project.repository), ("Darner", "https://codeberg.org/TrustNo1-Coder/Darner"))
-        self.assertIn("https://github.com/trustno1-coder/VIctory-NVIDIA", project.previous_repositories)
+        # VIctory-NVIDIA, renamed Darner; Codeberg and CodeFloe took it down, and checkouts of every old address follow
+        # it to git.gtahub.st.
+        self.assertEqual((project.name, project.repository), ("Darner", "https://git.gtahub.st/TrustNo1/Darner"))
+        for old in ("https://github.com/trustno1-coder/VIctory-NVIDIA", "https://codeberg.org/TrustNo1-Coder/Darner",
+                    "https://codefloe.com/TrustNo1/Darner"):
+            self.assertIn(old, project.previous_repositories)
         runner = Runner(self.output.append)
         with (
             patch.object(sys, "platform", "win32"),

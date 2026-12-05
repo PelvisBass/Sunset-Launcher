@@ -10,10 +10,18 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from sunset_launcher.backend import Library, OperationError, UpdateCheck, recipe_for
-from sunset_launcher.catalog import PROJECTS
+
 from sunset_launcher.ui import MainWindow, available_projects
 
+# A layer this host can build whose upstream is still there (XCL, first in the catalog, was taken down).
+SAMPLE = next(project for project in available_projects() if not project.upstream_unavailable)
 
+
+# The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
+@patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
+@patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
+# A build then fetches the files the layer loads at run time (Microsoft's D3DCompiler): not from a test.
+@patch.object(Library, "fetch_layer_files", lambda self, project, runner, **files: None)
 class StartupUpdateTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -38,8 +46,8 @@ class StartupUpdateTests(unittest.TestCase):
             watchdog.stop()
 
     def test_startup_checks_built_projects_once_without_rotating_logs(self):
-        # Two layers this host can build (TuxBox, second in the catalog, is Linux only).
-        first, second, *_ = available_projects()
+        # Two layers this host can build whose upstreams are still there.
+        first, second, *_ = [project for project in available_projects() if not project.upstream_unavailable]
         latest = "b" * 40
         with TemporaryDirectory() as directory:
             data = Path(directory)
@@ -77,7 +85,7 @@ class StartupUpdateTests(unittest.TestCase):
                     window.close()
 
     def test_focused_build_can_preempt_the_startup_check(self):
-        project = PROJECTS[0]
+        project = SAMPLE
         if recipe_for(project) is None:
             self.skipTest("The fixture requires a supported build platform")
         started = Event()
@@ -111,11 +119,17 @@ class StartupUpdateTests(unittest.TestCase):
                 window.close()
 
     def test_startup_measures_shader_caches_after_the_update_check(self):
-        built = PROJECTS[0]
-        # Only installed layers are measured: here, the one built project.
-        cached = [built] if (recipe := recipe_for(built)) and recipe.shader_cache else []
-        if built not in cached:
+        # Only installed layers are measured: here, one built project that keeps a shader cache.
+        built = next(
+            (
+                project for project in available_projects()
+                if not project.upstream_unavailable and (recipe := recipe_for(project)) and recipe.shader_cache
+            ),
+            None,
+        )
+        if built is None:
             self.skipTest("The fixture requires a supported build platform")
+        cached = [built]
         order = []
 
         def check_project(project, runner):
@@ -160,7 +174,7 @@ class StartupUpdateTests(unittest.TestCase):
 
         with (
             TemporaryDirectory() as directory,
-            patch.object(Library, "revision", side_effect=lambda item: "a" * 40 if item == PROJECTS[0] else None),
+            patch.object(Library, "revision", side_effect=lambda item: "a" * 40 if item == SAMPLE else None),
             patch.object(Library, "check_update", side_effect=wait_for_cancellation),
             patch.object(QMessageBox, "question") as prompt,
         ):

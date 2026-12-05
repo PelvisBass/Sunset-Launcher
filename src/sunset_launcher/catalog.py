@@ -43,8 +43,11 @@ class Recipe:
     console_modes: tuple[str, ...] = ()
     console_env: str = ""
     console_env_values: tuple[tuple[str, str], ...] = ()
-    # Arguments a console mode adds before Launch options' own (VIctory-NVIDIA's `play --series-s`).
+    # Arguments a console mode adds before Launch options' own (TuxBox's `--graphics-profile series-s`).
     console_args: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # Where the layer keeps its titles' data (`<title id>/saves`), for the Saves page, when its launch_paths have no
+    # <PREFIX>DATA_DIR: a path under the project's runtime folder, or "{repo}/..." in its checkout.
+    saves_dir: str = ""
     # Shader warm-up runs like `command`, through the same runtime and cache settings, so a launch
     # finds what it made. {game_dir} is the game's folder and {options} takes the worker count.
     warmup: tuple[str, ...] = ()
@@ -453,9 +456,13 @@ VICTORY_NVIDIA_RECIPES = {
 }
 
 
-DARNER_REPOSITORY = "https://codeberg.org/TrustNo1-Coder/Darner"
+DARNER_REPOSITORY = "https://git.gtahub.st/TrustNo1/Darner"
+# Codeberg and then CodeFloe took it down (December 2026); the same history goes on at git.gtahub.st, which its
+# own update check names.
+DARNER_PREVIOUS = ("https://github.com/trustno1-coder/VIctory-NVIDIA", "https://codeberg.org/TrustNo1-Coder/Darner",
+                   "https://codefloe.com/TrustNo1/Darner")
 # VIctory-NVIDIA, renamed after its GitHub repository was taken down: darner.exe, DARNER_ switches,
-# %LOCALAPPDATA%\darner, and a new history on Codeberg. At its first start it moves %LOCALAPPDATA%\victory there and
+# %LOCALAPPDATA%\darner, and a new history of its own. At its first start it moves %LOCALAPPDATA%\victory there and
 # takes VICTORY_ switches as DARNER_ ones where those are unset; the launcher passes the new names, since `play` sets
 # its own DARNER_ defaults, which an old name would not override.
 
@@ -651,6 +658,8 @@ XMEM_RECIPES = {
         rust_target="x86_64-pc-windows-msvc",
         launch_env=(("VICTORY_OUTPUT", "2560x1440"),),
         settings_words=True,
+        # run.sh's VICTORY_DATA_DIR: local/data in the checkout.
+        saves_dir="{repo}/local/data",
         console_modes=("series-x", "series-s"),
         warmup=(*XMEM_RUN, "shaders", "{options}"),
         warmup_progress="count",
@@ -694,6 +703,8 @@ XMEM_NVIDIA_RECIPES = {
         rust_target="x86_64-pc-windows-msvc",
         launch_env=(("VICTORY_OUTPUT", "2560x1440"),),
         settings_words=True,
+        # run.sh's VICTORY_DATA_DIR: local/data in the checkout.
+        saves_dir="{repo}/local/data",
         console_modes=("series-x", "series-s"),
         warmup=(*XMEM_RUN, "shaders", "{options}"),
         warmup_progress="count",
@@ -860,6 +871,7 @@ PROJECTS = (
         recipes=XCL_RECIPES,
         game_input="either",
         accent="#f792b8",
+        upstream_unavailable="XCL's repository was taken down by a DMCA notice (December 2026). A build you have still launches; it cannot be installed or updated.",
     ),
     Project(
         key="tuxbox",
@@ -870,6 +882,7 @@ PROJECTS = (
         recipes=TUXBOX_RECIPES,
         game_input="either",
         accent="#80d8c8",
+        upstream_unavailable="TuxBox's repository was taken down by a DMCA notice (December 2026). A build you have still launches; it cannot be installed or updated.",
     ),
     Project(
         key="cool_fox",
@@ -881,6 +894,7 @@ PROJECTS = (
         previous_repositories=COOL_FOX_PREVIOUS,
         game_input="file",
         accent="#fbc590",
+        upstream_unavailable="Cool Fox's mirror is gone too (December 2026). A build you have still launches; it cannot be installed or updated.",
     ),
     Project(
         key="foxhound",
@@ -891,6 +905,7 @@ PROJECTS = (
         recipes=FOXHOUND_RECIPES,
         game_input="file",
         accent="#f4a259",
+        upstream_unavailable="foxhound's repository is gone (December 2026). A build you have still launches; it cannot be installed or updated.",
     ),
     Project(
         key="nvidia",
@@ -899,7 +914,7 @@ PROJECTS = (
         repository=DARNER_REPOSITORY,
         setup_url=f"{DARNER_REPOSITORY}#quick-start-how-to-run-it",
         recipes=NVIDIA_RECIPES,
-        previous_repositories=("https://github.com/trustno1-coder/VIctory-NVIDIA",),
+        previous_repositories=DARNER_PREVIOUS,
         game_input="file",
         accent="#7fd36b",
     ),

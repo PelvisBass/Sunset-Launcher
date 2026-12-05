@@ -235,7 +235,7 @@ READY = tuple(BuildTool(tool.key, tool.name, tool.size, True, "Installed") for t
 
 class BuildCheckTests(unittest.TestCase):
     def test_a_windows_build_without_msvc_needs_setup_before_cloning(self):
-        project = next(item for item in PROJECTS if item.key == "cool_fox")
+        project = next(item for item in PROJECTS if item.key == "razda4a")
         with (
             TemporaryDirectory() as directory,
             patch.object(sys, "platform", "win32"),
@@ -249,6 +249,9 @@ class BuildCheckTests(unittest.TestCase):
             self.assertFalse(library.source(project).exists())
 
 
+# The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
+@patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
+@patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
 class PageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -280,7 +283,7 @@ class PageTests(unittest.TestCase):
             self.assertIsNone(window.build_tools_card)
 
     def test_installing_a_layer_sets_up_missing_tools_first(self):
-        project = next(item for item in PROJECTS if item.key == "cool_fox")
+        project = next(item for item in PROJECTS if item.key == "razda4a")
         tools = {"value": MISSING}
         events = []
 
@@ -312,7 +315,7 @@ class PageTests(unittest.TestCase):
             # Declining installs nothing and builds nothing.
             with patch.object(MainWindow, "_confirm_build_tools", return_value=False) as confirm:
                 window.install_cards[project.key].install.click()
-            self.assertIn("Cool Fox needs build tools", confirm.call_args.args[0])
+            self.assertIn("RAZDA4A ENGINE needs build tools", confirm.call_args.args[0])
             self.assertIsNone(window.thread)
             self.assertEqual(events, [])
 
@@ -321,12 +324,12 @@ class PageTests(unittest.TestCase):
             self.assertEqual(window.pages.currentIndex(), ACTIVITY_PAGE)
             self.wait_for(lambda: window.thread is None and len(events) == 2)
             self.app.processEvents()
-            self.assertEqual(events, ["tools", ("build", "cool_fox")])
+            self.assertEqual(events, ["tools", ("build", "razda4a")])
             self.assertEqual(card.status.text(), "Ready")
             self.assertTrue(card.install.isHidden())
 
     def test_failed_tool_setup_skips_the_build(self):
-        project = next(item for item in PROJECTS if item.key == "cool_fox")
+        project = next(item for item in PROJECTS if item.key == "razda4a")
         events = []
 
         def install(runner):

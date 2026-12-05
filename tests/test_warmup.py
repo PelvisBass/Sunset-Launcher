@@ -200,6 +200,9 @@ class SuspendCountTests(unittest.TestCase):
         self.assertFalse(runner.paused)
 
 
+# The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
+@patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
+@patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
 class PageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -233,7 +236,7 @@ class PageTests(unittest.TestCase):
 
     @patch.object(sys, "platform", "linux")  # The full catalog, including Linux-only TuxBox
     def test_install_moves_a_built_layer_into_the_library(self):
-        project = next(item for item in PROJECTS if item.key == "cool_fox")
+        project = next(item for item in PROJECTS if item.key == "razda4a")
         installed: dict[str, str] = {}
 
         def build(library, item, update, runner):
@@ -346,14 +349,14 @@ class PageTests(unittest.TestCase):
             self.assertEqual(window.warm_button.text(), "Warm up")
 
     def test_a_failed_warm_up_leaves_the_build_status_alone(self):
-        project = next(item for item in PROJECTS if item.key == "xcl")
+        project = next(item for item in PROJECTS if item.key == "miranda")
 
         def warm_up(library, item, raw_game, proton, runner, **settings):
             raise OperationError("victory.exe exited with code 3.")
 
         with (
             TemporaryDirectory() as directory,
-            patch.object(Library, "revision", lambda library, item: "c" * 40 if item.key == "xcl" else None),
+            patch.object(Library, "revision", lambda library, item: "c" * 40 if item.key == "miranda" else None),
             patch.object(Library, "warm_up", warm_up),
             patch.object(sys, "platform", "win32"),
         ):
@@ -361,13 +364,13 @@ class PageTests(unittest.TestCase):
             game.touch()
             window = self.window(directory)
             window.game.setText(str(game))
-            window.update_checks["xcl"] = ("Up to date", "")
+            window.update_checks["miranda"] = ("Up to date", "")
             window._open_warmup(project)
             window.warm_button.click()
             self.wait_for(lambda: window.thread is None)
             self.app.processEvents()
             self.assertEqual(window.warm_title.text(), "Warm-up did not finish")
-            self.assertEqual(window.rows["xcl"].status.text(), "Up to date")
+            self.assertEqual(window.rows["miranda"].status.text(), "Up to date")
             self.assertTrue(window._needs_warmup(project, str(game)))
 
     def test_launch_warms_up_first_only_after_a_change(self):

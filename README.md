@@ -9,7 +9,7 @@
 ![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20Windows-ffab83?style=flat-square)
 [![License: MIT](https://img.shields.io/badge/license-MIT-80d8c8?style=flat-square)](LICENSE)
 
-<img src="docs/images/library.png" alt="Sunset Launcher library with XCL selected, showing build status, shader cache size, Proton version and launch options" width="860">
+<img src="docs/images/library.png" alt="Sunset Launcher library with Darner selected, showing update status, shader cache size, Proton version and launch options" width="860">
 
 </div>
 
@@ -28,11 +28,7 @@ Keep the extracted folder together, including `_internal`. The Windows build is 
 
 | Project | Linux | Windows |
 | --- | --- | --- |
-| [XCL](https://github.com/xcl-dev/xcl) | ✅ Proton (experimental) | ✅ Native |
-| [TuxBox](https://github.com/brcly/TuxBox) | ✅ Managed by TuxBox | — Linux only |
-| [Cool Fox](https://github.com/DoubleGhosty/cool_fox) (mirror) | ✅ Proton (experimental) | ✅ Native |
-| [foxhound](https://github.com/readmet3xt-lab/foxhound) | ✅ Proton (experimental) | ✅ Native, for NVIDIA RTX cards |
-| [Darner](https://codeberg.org/TrustNo1-Coder/Darner) (formerly VIctory-NVIDIA) | ✅ Proton (experimental) | ✅ Native, for NVIDIA RTX cards |
+| [Darner](https://git.gtahub.st/TrustNo1/Darner) (formerly VIctory-NVIDIA) | ✅ Proton (experimental) | ✅ Native, for NVIDIA RTX cards |
 | [VIctory-TUFF](https://github.com/GamingCommunityCC/VIctory-TUFF) | ✅ Proton (experimental) | ✅ Native, for NVIDIA RTX cards |
 | [VIctory-xmem](https://github.com/lobomfz/VIctory-xmem) | ✅ Managed by its own scripts, for AMD cards | — Linux only |
 | [VIctory xmem for NVIDIA](https://github.com/CrumbleCode/VIctory-xmem-Nvidia) | ✅ Managed by its own scripts, for NVIDIA RTX cards | — Linux only |
@@ -44,9 +40,11 @@ Keep the extracted folder together, including `_internal`. The Windows build is 
 | Whiplash NVIDIA (from the official zip) | ✅ Proton (experimental) | ✅ Native, for NVIDIA GeForce cards |
 | Whiplash AMD (from the official zip) | ✅ Proton (experimental) | ✅ Native, for AMD Radeon RDNA 2 or newer |
 
+**No longer available upstream:** XCL and TuxBox (taken down by DMCA notices in December 2026), Cool Fox (its mirror is gone too) and foxhound. They stay listed so a build you already have still launches, but they can't be installed or updated.
+
 Any other layer can be added from its repository's address on the **Custom** tab (see below).
 
-Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer and choose the folder you extracted the zip to. Cool Fox builds from a mirror of its offline original. Victory itself and the forks whose repositories were taken down (victory-fork, DexNom Runtime, Scarlett 3070) are no longer listed; their folders stay in the data folder until you remove them. Whether a particular title runs depends on the upstream project, the build and your hardware.
+Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer and choose the folder you extracted the zip to. Victory itself and the forks whose repositories were taken down (victory-fork, DexNom Runtime, Scarlett 3070) are no longer listed; their folders stay in the data folder until you remove them. Whether a particular title runs depends on the upstream project, the build and your hardware.
 
 ## ✨ Features
 
@@ -61,10 +59,11 @@ Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer a
 - **Console choice:** run a game as a Series X or Series S with one click, for every layer that takes the console at launch.
 - **Launch options:** per-project settings in the style of Steam's launch options. `VAR=value` entries set environment variables and win over the layer's own, and the remaining arguments go where each layer expects them. **Preset** lists everything a layer starts with, marking what you've overridden.
 - **Shader cache:** shows each project's cache size and clears it on request.
+- **Saves:** every save of the installed layers in one list, by layer and title. Back a save up, restore an earlier backup, copy it to another layer, or export and import it as a zip that Darner's F1 **EXPORT SAVE** and **IMPORT SAVE** also read. **Share between layers** keeps one save for a title across the layers you pick: it is brought into each layer as you launch it.
 - **Shared game path:** pick a game once and launch it with any layer.
 - **Activity log:** live output from every job, with the last two job logs kept.
 
-<img src="docs/images/warmup.png" alt="Warm-up page compiling XCL shaders at 64 percent, with done, speed, time left, free RAM and warm-up RAM" width="860">
+<img src="docs/images/warmup.png" alt="Warm-up page making Darner's GPU pipelines at 64 percent, with done, speed, time left, free RAM and warm-up RAM" width="860">
 
 ## 🚀 Quick start
 
@@ -74,13 +73,15 @@ Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer a
 2. If something is still missing, the layer shows **Needs setup** and **Activity** lists what to install. Once it builds, it moves to **Library**.
 3. Set **Shared game path**, pick a **Proton version** on Linux, and select **Launch**. Use **Warm-up** first to compile the game's shaders ahead of time.
 
+<img src="docs/images/saves.png" alt="Saves page listing one title's saves in Darner, Miranda and CNF, with Darner and Miranda sharing it" width="860">
+
 <details>
 <summary><b>Layer notes</b></summary>
 
 **The VIctory-NVIDIA family** (Darner, VIctory-TUFF, Miranda, Broadside-RT, Whiplash NVIDIA)
 
 - The launcher runs each fork's `victory.exe play` itself (what a double click on it runs), so you don't need its `.cmd` launchers. `VICTORY_*` launch options are passed as `--set`, which `play` needs.
-- **Darner** is VIctory-NVIDIA renamed and moved to Codeberg: `darner.exe`, `DARNER_*` settings (pass those in Launch options) and `%LOCALAPPDATA%\darner`. Its history starts over there, so an existing VIctory-NVIDIA checkout is switched to it on its next build, and Darner moves its old settings folder over at its first start.
+- **Darner** is VIctory-NVIDIA renamed and moved to its own host, [git.gtahub.st](https://git.gtahub.st/TrustNo1/Darner) (after GitHub, Codeberg and CodeFloe): `darner.exe`, `DARNER_*` settings (pass those in Launch options) and `%LOCALAPPDATA%\darner`. An existing VIctory-NVIDIA, Codeberg or CodeFloe checkout is switched to it on its next build, and Darner moves its old settings folder over at its first start.
 - **Settings, the console included,** are the fork's F1 menu's, which saves them itself; the launcher leaves them alone. A console saved there wins over `play --series-s`, so there is no Console picker for these forks.
 - **DLSS and frame generation:** the launcher asks once, when it builds, whether to download NVIDIA's Streamline files (8 files, about 70 MB, from NVIDIA's GitHub release), plus Ray Reconstruction's 2 files (about 46 MB) for Broadside-RT. They work on Windows and under Proton, which provides NVIDIA's NVAPI and NGX on NVIDIA cards. Proton's NVAPI has no Reflex Sync, so the launcher keeps Streamline's own per-frame error out of the log there (`VICTORY_LOG=info`, or `DARNER_LOG=info` for Darner, in Launch options brings it back).
 - **Under Proton**, F1 changes that restart the game close it instead, so start it again.
@@ -92,13 +93,13 @@ Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer a
 **Other layers**
 
 - **CNF (larp):** CNF's VIctory fork for NVIDIA cards (AMD cards get FSR). **CNF (larp)** clones [its repository](https://github.com/gamingwithhomie/larp) and builds `larp` with Cargo; a checkout imported from the earlier `src.zip` moves to the repository on its next build. Its replacement shaders are compiled with DXC while it builds, so on Linux install it (Arch: `directx-shader-compiler`) or name it in `DXC`. It takes NVIDIA's DLSS and AMD's FSR files from the launcher's downloads. **CNF (larp, prebuilt)** imports `larp.zip` as its team built it: choose the extracted folder (the one with `bin\larp.exe`); for a newer zip, select **Import newer zip & build**. Its `larp.exe` is unsigned and cannot be read, so prefer the source build where you can. Both run `larp run`, skip the intro video as larp's scripts do and save in their own data folder. Settings are the F10 menu's; larp's own options (such as `--card-budget 6000`) and `LARP_` switches go in **Launch options**. larp loads any `.dll` or `.asi` put in a `mods` folder beside it or in `%LOCALAPPDATA%\larp\mods` (`LARP_NO_MODS=1` turns that off).
-- **XCL:** its run-time switches (`XCL_` variables) go in **Launch options**. On Linux, stock Proton can fail before rendering: under **Wine prefix**, select a prefix prepared with DXVK and an XCL-compatible vkd3d-proton build, and place the matching x64 `dxcompiler.dll` and `dxil.dll` from a [DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases) beside `xcl.exe`. **Console** also offers **Automatic**, which uses the game's own setting.
-- **foxhound:** the Victory fork VIctory-NVIDIA (now Darner) comes from. It has no `victory play`, so the launcher sets the switches its own `Foxhound.exe` sets and runs `victory run`. It starts with that app's defaults: DLSS Balanced, fullscreen and, on Series X, a native 1440p. Its F1 settings window belongs to `Foxhound.exe`, so change its other settings with `VICTORY_` entries in **Launch options**.
-- **Cool Fox:** starts with the settings of upstream's main launcher, `Play-VIctory.cmd` (8 GB and up). Its original repository is offline, so the launcher builds from a mirror with the same history, and existing checkouts switch to it on their next update.
+- **XCL** (no longer available upstream): its run-time switches (`XCL_` variables) go in **Launch options**. On Linux, stock Proton can fail before rendering: under **Wine prefix**, select a prefix prepared with DXVK and an XCL-compatible vkd3d-proton build, and place the matching x64 `dxcompiler.dll` and `dxil.dll` from a [DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases) beside `xcl.exe`. **Console** also offers **Automatic**, which uses the game's own setting.
+- **foxhound** (no longer available upstream): the Victory fork VIctory-NVIDIA (now Darner) comes from. It has no `victory play`, so the launcher sets the switches its own `Foxhound.exe` sets and runs `victory run`. It starts with that app's defaults: DLSS Balanced, fullscreen and, on Series X, a native 1440p. Its F1 settings window belongs to `Foxhound.exe`, so change its other settings with `VICTORY_` entries in **Launch options**.
+- **Cool Fox** (no longer available upstream): starts with the settings of upstream's main launcher, `Play-VIctory.cmd` (8 GB and up).
 - **VIctory xmem for NVIDIA:** VIctory-xmem for NVIDIA RTX cards on Linux. A Vulkan layer of its own maps the NVIDIA driver's memory at the title's addresses, so title memory is not copied every frame. It needs NVIDIA's open kernel modules (driver 615 or 620.73), Resizable BAR and a card with 12 GB or more; `run.sh doctor` in its build folder checks the machine. The build runs its `setup.sh` with `ACCEPT_MS_LICENSE=1`, as setup.sh asks for Microsoft's license for the Windows SDK and MSVC (fetched through xwin) and cannot ask without a terminal. It builds vkd3d-proton, the layer, a wineserver and VIctory, all inside the build folder; the layer is only named in `run.sh`'s environment and is never installed for other programs. It starts at 2560×1440; run.sh's and the layer's switches go in **Launch options** (`VICTORY_` entries are passed to run.sh as it expects). AMD's FSR 4 path is left out, as it needs AMD's driver files. The first launch prepares every pipeline, which takes hours on NVIDIA.
 - **RAZDA4A ENGINE** (formerly RAZDA4A XEN): a Victory fork for AMD Radeon RDNA 2 or newer, tuned for 6-core CPUs and 16 GB of RAM. Its `main` branch is a prebuilt package; the launcher builds its `dev` branch's source instead. It starts with its launcher's Main profile. Its PC FSR upscaling and frame generation need AMD's FidelityFX SDK 2.4.0 DLLs, which the launcher offers to download from AMD's GitHub when it builds (3 signed files, about 83 MB, each checked against a pinned SHA-256): the same files RAZDA4A ships. Without them, add `VICTORY_FSR_PC=0` to **Launch options**. It starts as a Series S, as its launchers do. On Windows 10 it needs Microsoft's newer Direct3D 12 runtime in a `D3D12` folder beside `victory.exe`.
 - **VIctory-xmem:** VIctory for AMD cards on Linux, with a patched RADV that maps the title's memory straight into the GPU. The build runs its `setup.sh`, which fetches and builds Mesa, vkd3d-proton, a wineserver for the Wine it uses (a Steam Proton it finds, else the system Wine) and VIctory, then `setup.sh fsr4` for FSR 4 (skipped with a note without a Steam Proton). It needs the tools its build names (LLVM's clang-cl, lld-link and llvm-lib, MinGW-w64 with widl, ninja, glslangValidator, make, flex, bison), `systemd-run --user` and unprivileged user namespaces. The launcher runs its `run.sh` with the game's dump folder and passes settings after the mode as `NAME=value`. The first launch prepares every pipeline before the game opens (several minutes, about 6 GiB). Its prefix, caches, saves and logs stay in its build folder's `local/`.
-- **TuxBox:** selects its own Proton through umu; **Console** picks its graphics profile and its other `run` switches go in **Launch options**. Some titles need its built providers staged first. See the [Lanes example](https://github.com/brcly/TuxBox/blob/main/examples/lanes/README.md#build-and-play).
+- **TuxBox** (no longer available upstream): selects its own Proton through umu; **Console** picks its graphics profile and its other `run` switches go in **Launch options**. Some titles need its built providers staged first. See the [Lanes example](https://github.com/brcly/TuxBox/blob/main/examples/lanes/README.md#build-and-play).
 - **Microsoft's D3DCompiler on Linux:** Wine's own shader compiler can't build some of the title's shaders, which shows in Series S mode. For the Victory forks, the launcher fetches Microsoft's redistributable `d3dcompiler_47.dll` (about 5 MB, from the Windows SDK package on NuGet), puts it beside `victory.exe` and adds `d3dcompiler_47=n,b` to `WINEDLLOVERRIDES`. A copy you already put there is left alone, and your own `WINEDLLOVERRIDES` entries are added after the launcher's.
 
 **Custom layers**
@@ -111,6 +112,13 @@ Custom layers are experimental: detection is a best guess, so check each recipe 
 - **Launch scripts:** the `.cmd`, `.bat`, `.ps1` or `.sh` that plays (by its name) gives the switches the layer starts with; Launch options win over them.
 - **Before you build:** the review window lists what was found and what was guessed, plus what the repository runs or downloads while it builds, programs it comes with and other repositories it pulls in. It also flags common signs of malware (encoded PowerShell, `curl | sh`, Defender changes, autostart entries, browser or wallet data). These are quick text checks, not a security review: building runs the repository's code, so only add layers from people you trust. A warning has to be acknowledged before **Save and build**.
 - **Editing:** every field of the recipe can be changed: build tools, build steps, the program (a pattern such as `build/**/layer.exe` works), the launch and warm-up commands, the settings prefix and the branch. **Edit everything as JSON…** opens the whole layer, its launch settings included. **Look up again** reads the repository afresh. Custom layers are saved in `custom/` in the data folder.
+
+**Saves**
+
+- **Where saves are:** each layer's own data folder (`runtime/data` in its build, or `local/data` for VIctory-xmem and VIctory xmem for NVIDIA), one folder per title ID. XCL and TuxBox keep saves where the launcher can't see them, so they aren't listed.
+- **Game settings stay put:** a save is the title's `saves` and `storage` folders. The game's own settings container is never copied, so each layer keeps its own.
+- **Backups:** every restore, copy, import and shared-save sync backs up the save it replaces first, under `saves/backups/` in the data folder. The last 20 automatic backups of each save are kept; **Back up** makes ones that are never pruned.
+- **Sharing:** when you launch a layer, the launcher first brings in the copy of each shared title that another layer changed since the last sync. If more than one layer changed it, nothing is copied: the Saves page asks you to pick the save to keep. Close the game before changing its saves; Darner and larp can restart themselves, so a game may still be running after its launch shows as ended.
 
 **Launching and warming up**
 

@@ -20,8 +20,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Lock, Timer
 
-from . import downloads
-from .catalog import Project, Recipe
+from . import downloads, saves
+from .catalog import Project, Recipe, all_projects
 from .proton import ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch
 from .shader_cache import cache_files, configure_gpu_cache, configure_shader_cache, remove_cache_file
 from .sysinfo import process_tree, suspend_processes
@@ -425,6 +425,96 @@ class Library:
 
     def project_dir(self, project: Project) -> Path:
         return self.data / "projects" / project.key
+
+    def _layer_path(self, project: Project, directory: str) -> Path:
+        """A recipe's folder: "{repo}/..." in the checkout, otherwise under the project's runtime folder."""
+        if directory.startswith("{repo}"):
+            return self.source(project) / directory.removeprefix("{repo}").lstrip("/")
+        return self.project_dir(project) / "runtime" / directory
+
+    # --- Saves ---------------------------------------------------------------------------------------------------
+
+    def save_data(self, project: Project) -> Path | None:
+        """Where the layer keeps its titles' data (`<title id>/saves`), or None for a layer whose saves are not known."""
+        recipe = recipe_for(project)
+        if recipe is None:
+            return None
+        directory = recipe.saves_dir or next(
+            (folder for variable, folder in recipe.launch_paths if variable.endswith("_DATA_DIR")), "")
+        return self._layer_path(project, directory) if directory else None
+
+    def save_backups(self, project: Project, title: str) -> Path:
+        return self.data / "saves" / "backups" / project.key / title.upper()
+
+    def shares_file(self) -> Path:
+        return self.data / "saves" / "sharing.json"
+
+    def share_saves(self, title: str, layers: list[Project], source: Project) -> None:
+        """Share a title's save between layers, starting from `source`'s: it is copied into every other one (each
+        backed up first)."""
+        title = title.upper()
+        source_data = self.save_data(source)
+        if source_data is None or not saves.fingerprint(source_data / title):
+            raise saves.SaveError(f"{source.name} has no save for {title} to share.")
+        files = saves.read_folder(source_data / title)
+        shares = saves.load_shares(self.shares_file())
+        share = saves.Share(layers=[project.key for project in layers])
+        for project in layers:
+            data = self.save_data(project)
+            if data is None:
+                raise saves.SaveError(f"Where {project.name} keeps its saves is not known.")
+            if project.key != source.key:
+                saves.replace(data / title, files, self.save_backups(project, title), f"before {source.name}'s save")
+            share.records[project.key] = saves.fingerprint(data / title)
+        share.current = share.records[source.key]
+        shares[title] = share
+        saves.save_shares(self.shares_file(), shares)
+
+    def stop_sharing(self, title: str) -> None:
+        shares = saves.load_shares(self.shares_file())
+        if shares.pop(title.upper(), None) is not None:
+            saves.save_shares(self.shares_file(), shares)
+
+    def sync_saves(self, project: Project, projects: tuple[Project, ...], runner: Runner) -> None:
+        """Before a launch: bring in the save of each title the layer shares, from the one layer whose save changed
+        since. When more than one did, nothing is copied: the conflict waits for a choice on the Saves page."""
+        path = self.shares_file()
+        shares = saves.load_shares(path)
+        if not any(project.key in share.layers for share in shares.values()):
+            return
+        known = {item.key: item for item in projects}
+        for title, share in shares.items():
+            if project.key not in share.layers:
+                continue
+            folders = {key: data / title for key in share.layers
+                       if key in known and (data := self.save_data(known[key])) is not None}
+            if project.key not in folders:
+                continue
+            prints = {key: saves.fingerprint(folder) for key, folder in folders.items()}
+            changed = [key for key in folders if prints[key] != share.records.get(key, "")]
+            if len(changed) > 1:
+                share.conflict = changed
+            elif changed:
+                source = changed[0]
+                share.current, share.records[source], share.conflict = prints[source], prints[source], []
+            if share.conflict:
+                names = " and ".join(known[key].name for key in share.conflict)
+                runner.output(f"Shared save {title}: {names} were both played since they last shared it, so "
+                              "neither was copied. Pick the one to keep on the Saves page.\n")
+                continue
+            if not share.current or prints[project.key] == share.current:
+                continue
+            holder = next((key for key in folders if prints[key] == share.current), None)
+            if holder is None:
+                runner.output(f"Shared save {title}: the shared save is no longer in any layer; {project.name} keeps "
+                              "its own.\n")
+                continue
+            backup = saves.replace(folders[project.key], saves.read_folder(folders[holder]),
+                                   self.save_backups(project, title), f"before {known[holder].name}'s save")
+            share.records[project.key] = saves.fingerprint(folders[project.key])
+            runner.output(f"Shared save {title}: brought in {known[holder].name}'s save"
+                          + (f" (the one it replaced is in {backup})" if backup else "") + ".\n")
+        saves.save_shares(path, shares)
 
     def source(self, project: Project) -> Path:
         return self.project_dir(project) / "source"
@@ -1034,10 +1124,7 @@ class Library:
         if recipe.launch_paths:
             env = os.environ.copy() if env is None else env
             for variable, directory in recipe.launch_paths:
-                if directory.startswith("{repo}"):
-                    path = self.source(project) / directory.removeprefix("{repo}").lstrip("/")
-                else:
-                    path = self.project_dir(project) / "runtime" / directory
+                path = self._layer_path(project, directory)
                 env[variable] = proton_game_path(path) if recipe.runtime == "proton" else str(path)
         if recipe.shader_cache:
             env = os.environ.copy() if env is None else env
@@ -1140,6 +1227,10 @@ class Library:
             project, recipe, recipe.command, game, proton, runner,
             prepared_prefix=prepared_prefix, options=options, console_mode=console_mode, settings_as_args=True,
         )
+        try:
+            self.sync_saves(project, all_projects(), runner)
+        except (OSError, saves.SaveError) as error:
+            runner.output(f"Shared saves were not brought in: {error}\n")
         runner.run(command, cwd, env=env)
 
     def warm_up(
