@@ -62,7 +62,7 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertNotIn("tuxbox", window.rows)
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["xcl", "cool_fox", "foxhound", "nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
+                                 ["xcl", "cool_fox", "foxhound", "nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
                 for key, row in window.rows.items():
                     row.click()
                     self.assertTrue(window.runtime_box.isHidden(), key)
@@ -326,7 +326,7 @@ class DesktopTests(unittest.TestCase):
                     "sunset_launcher.ui.QFileDialog.getExistingDirectory", return_value=str(extracted / "Whiplash-AMD"),
                 ):
                     window._install(amd)
-                start.assert_called_once_with((amd, nvidia), "build", install_tools=False, bundle_folder=extracted)
+                start.assert_called_once_with((amd, nvidia), "build", install_tools=False, bundle_folder=extracted / "Whiplash-AMD")
                 with patch.object(window, "_start") as start, patch(
                     "sunset_launcher.ui.QFileDialog.getExistingDirectory", return_value=directory,
                 ), patch.object(QMessageBox, "warning") as warning:
@@ -347,7 +347,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["cool_fox", "xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd"])
+                                 ["cool_fox", "xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
                 window.project_list.move_row(window.rows["xcl"], 0)
                 window.project_list.move_row(window.rows["cool_fox"], len(window.rows))
                 self.assertEqual(window.selected.key, "xcl")
@@ -357,7 +357,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "whiplash_nvidia", "whiplash_amd", "cool_fox"])
+                                 ["xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd", "cool_fox"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
                     # The Whiplash layers come from a zip: a newer one is imported with their own Update.

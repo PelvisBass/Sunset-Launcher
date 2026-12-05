@@ -1847,12 +1847,13 @@ class MainWindow(QMainWindow):
         if root is None:
             QMessageBox.warning(
                 self, f"Not the {project.bundle_name} folder",
-                f"{picked} has no {project.bundle} folder with a Cargo.toml in it.\n\nChoose the folder you extracted "
+                f"{picked} has no {project.bundle} folder with {project.bundle_marker} in it.\n\nChoose the folder you extracted "
                 f"the official {project.bundle_name} zip to, the one that holds "
                 + ", ".join(sorted({p.bundle for p in PROJECTS if p.bundle_name == project.bundle_name}))
                 + ".",
             )
-        return root
+            return None
+        return Path(picked)
 
     def _install(self, project: Project):
         bundle_folder = None

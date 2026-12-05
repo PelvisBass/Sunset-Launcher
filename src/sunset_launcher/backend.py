@@ -488,7 +488,7 @@ class Library:
                 continue
             runner.check_cancelled()
             path = artifact_path(self.source(project), name)
-            if project.custom and path.is_relative_to(self.source(project)) and runner.run(
+            if (project.custom or project.bundle) and path.is_relative_to(self.source(project)) and runner.run(
                 ("git", "ls-files", "--", path.relative_to(self.source(project)).as_posix()), self.source(project),
                 capture=True,
             ):
@@ -700,18 +700,19 @@ class Library:
 
     @staticmethod
     def bundle_root(project: Project, folder: Path) -> Path | None:
-        """The extracted zip's folder, chosen itself or as one of the layer folders in it."""
-        for root in (folder, folder.parent):
-            if (root / project.bundle / "Cargo.toml").is_file():
-                return root
-        return None
+        """The layer's folder in an extracted zip: in the folder chosen, beside it (another layer's folder of the same
+        zip), or the folder itself when the layer has a marker of its own."""
+        candidates = [folder / project.bundle, folder.parent / project.bundle]
+        if project.bundle_marker != "Cargo.toml":
+            candidates.insert(0, folder)
+        return next((candidate for candidate in candidates if (candidate / project.bundle_marker).is_file()), None)
 
     def import_bundle(self, project: Project, folder: Path, runner: Runner) -> bool:
         """Mirror the layer's folder from an extracted zip into its checkout and commit it. False: nothing changed."""
         root = self.bundle_root(project, folder)
         if root is None:
             raise OperationError(
-                f"{folder} has no {project.bundle} folder with a Cargo.toml in it. Choose the folder the "
+                f"{folder} has no {project.bundle} folder with {project.bundle_marker} in it. Choose the folder the "
                 f"{project.bundle_name} zip was extracted to."
             )
         env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
@@ -724,11 +725,11 @@ class Library:
         def git(*args: str, capture: bool = False) -> str:
             return runner.run(("git", *args), source, env=env, capture=capture)
 
-        runner.output(f"Importing {project.bundle} from {root}…\n")
+        runner.output(f"Importing {project.name} from {root}…\n")
         source.mkdir(parents=True, exist_ok=True)
         if not (source / ".git").exists():
             git("init", "--quiet")
-        copied = _copy_tree(root / project.bundle, source, runner)
+        copied = _copy_tree(root, source, runner)
         # Files an earlier zip had and this one does not. Untracked files, such as build outputs, stay.
         for name in git("ls-files", "-z", capture=True).split("\0"):
             if name and name not in copied:
@@ -812,9 +813,9 @@ class Library:
         artifact = self._artifact(project, recipe)
         with self._preserve_offline_build(project, artifact, record):
             record.unlink(missing_ok=True)
-            # A program the repository holds itself (a custom layer that comes built, or a launcher script) stays.
+            # A program the checkout holds itself (a custom layer or a zip that comes built, or a launcher script) stays.
             relative = artifact.relative_to(source).as_posix() if artifact.is_relative_to(source) else ""
-            if not (project.custom and relative and git("ls-files", "--", relative, capture=True)):
+            if not ((project.custom or project.bundle) and relative and git("ls-files", "--", relative, capture=True)):
                 artifact.unlink(missing_ok=True)
             for step, command in steps:
                 runner.output(f"\n{step.label}\n")
@@ -974,7 +975,8 @@ class Library:
             if key not in written
         )
         if extra_args is None:
-            option_args = [*(arg for option in picked for arg in option.args), *option_args]
+            picked_args = [arg for option in picked for arg in option.args]
+            option_args = [*option_args, *picked_args] if recipe.choice_args_last else [*picked_args, *option_args]
         elif choice_args:
             extra_args = [*(arg for option in picked for arg in option.args), *extra_args]
         if (settings_as_args and recipe.settings_arg) or recipe.settings_words:
@@ -1024,7 +1026,10 @@ class Library:
         if recipe.launch_paths:
             env = os.environ.copy() if env is None else env
             for variable, directory in recipe.launch_paths:
-                path = self.project_dir(project) / "runtime" / directory
+                if directory.startswith("{repo}"):
+                    path = self.source(project) / directory.removeprefix("{repo}").lstrip("/")
+                else:
+                    path = self.project_dir(project) / "runtime" / directory
                 env[variable] = proton_game_path(path) if recipe.runtime == "proton" else str(path)
         if recipe.shader_cache:
             env = os.environ.copy() if env is None else env
@@ -1073,9 +1078,9 @@ class Library:
             # NVIDIA's files were agreed to and fetched; a build from before Ray Reconstruction lacks its two.
             if recipe.ray_reconstruction and downloads.ready(downloads.STREAMLINE_RR, root) is None:
                 self._fetch(downloads.STREAMLINE_RR, runner, timeout=120)
-            extra_env[f"{recipe.setting_prefix}STREAMLINE_DIR"] = proton_game_path(sdk) if recipe.runtime == "proton" else str(sdk)
+            extra_env[recipe.streamline_env or f"{recipe.setting_prefix}STREAMLINE_DIR"] = proton_game_path(sdk) if recipe.runtime == "proton" else str(sdk)
         if recipe.fidelityfx and (amd := downloads.ready(downloads.FIDELITYFX, root)) is not None:
-            extra_env[f"{recipe.setting_prefix}FIDELITYFX_DIR"] = proton_game_path(amd) if recipe.runtime == "proton" else str(amd)
+            extra_env[recipe.fidelityfx_env or f"{recipe.setting_prefix}FIDELITYFX_DIR"] = proton_game_path(amd) if recipe.runtime == "proton" else str(amd)
         return extra_env
 
     def _fetch(self, archive: downloads.Archive, runner: Runner, *, timeout: float = 60) -> bool:

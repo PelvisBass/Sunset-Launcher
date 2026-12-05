@@ -55,6 +55,7 @@ class Recipe:
     needs_dxc: bool = False
     needs_xwin_sdk: bool = False
     companion_outputs: tuple[str, ...] = ()
+    # Folders named to the layer by a variable: under the layer's runtime folder, or "{repo}/..." in its source.
     launch_paths: tuple[tuple[str, str], ...] = ()
     # "xcl", "tuxbox", or a VIctory-style program's name (victory, darner, ...), whose <NAME>_CACHE_DIR it sets.
     shader_cache: str | None = None
@@ -105,6 +106,13 @@ class Recipe:
     # AMD's FidelityFX DLLs (FSR upscaling and frame generation), fetched after the user agrees and named by
     # <setting_prefix>FIDELITYFX_DIR.
     fidelityfx: bool = False
+    # The variables that name the folders of NVIDIA's and AMD's fetched files, when not <setting_prefix>STREAMLINE_DIR
+    # and <setting_prefix>FIDELITYFX_DIR (larp loads DLSS's and FSR's own DLLs from LARP_DLSS_PATH and LARP_FSR_PATH).
+    streamline_env: str = ""
+    fidelityfx_env: str = ""
+    # The picked game settings' arguments go after Launch options' own instead of before them: for a layer whose
+    # settings include arguments for the title, after `--`.
+    choice_args_last: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,6 +134,9 @@ class Project:
     # asks for the extracted folder and imports every project of the same bundle_name from it into a local checkout.
     bundle: str = ""
     bundle_name: str = ""
+    # The file that marks the layer's folder in the zip. Any other than Cargo.toml is the layer's own, so a folder
+    # holding it is taken whatever its name (a zip without a top folder is extracted to a folder of any name).
+    bundle_marker: str = "Cargo.toml"
     # Added by the user from its address on the Custom page, and saved in the data folder.
     custom: bool = False
 
@@ -1640,6 +1651,154 @@ WHIPLASH_AMD_RECIPES = {
 }
 
 
+# CNF's larp: a VIctory fork handed out as two zips, src.zip (the source, in a src folder with a .larp-root marker)
+# and larp.zip (the program as its team built it, with no top folder: bin\larp.exe beside its launch scripts). Both
+# are imported from their extracted folders, as Whiplash's zip is. Its settings are the F10 menu's, saved in its data
+# folder: each LARP_ variable below fixes one for the run (the menu then cannot change it), so the first option of
+# each leaves it to the menu. Its launch.ps1 sets LARP_FRAME_RATE from options.ini (60 as packed) and passes
+# -skipToIIS to the title unless asked for the intro.
+LARP_LAUNCH = ("{artifact}", "run", "{game}", "--execute", "--console", "{console_mode}", "{options}")
+LARP_OPTIONS = "e.g. --card-budget 6000 LARP_DLSS_PRESET=K · larp's own options; the title's go after --"
+
+
+def _larp_menu(key: str, label: str, variable: str, options: tuple[tuple[str, str], ...], tip: str) -> Choice:
+    return Choice(key, label, (
+        Option("menu", "In-game menu (F10)"),
+        *(Option(value, text, settings=((variable, value),)) for value, text in options),
+    ), tip=f"{tip} ({variable}; set here, the F10 menu cannot change it).")
+
+
+LARP_CHOICES = (
+    Choice("frame_rate", "Frame-rate cap", (
+        Option("60", "60", settings=(("LARP_FRAME_RATE", "60"),)),
+        Option("40", "40", settings=(("LARP_FRAME_RATE", "40"),)),
+        Option("30", "30 (the console's)", settings=(("LARP_FRAME_RATE", "30"),)),
+        Option("menu", "In-game menu (F10)"),
+    ), tip="Frames a second the title aims for (LARP_FRAME_RATE). larp's options.ini sets 60, which wins over the "
+           "F10 menu's cap."),
+    _larp_menu("resolution", "Resolution", "LARP_RESOLUTION", tuple((size, size.replace("x", " × ")) for size in (
+        "3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720")),
+        "The title's output size, its window and back buffers, at the next start"),
+    _larp_menu("upscaler", "Upscaler", "LARP_UPSCALER", (
+        ("off", "The title's own"), ("dlss", "NVIDIA DLSS"), ("fsr", "AMD FSR")),
+        "What upscales the picture in place of the title's own (FSR 4 on AMD cards that have it, else FSR 3.1)"),
+    _larp_menu("upscaler_mode", "Upscaler mode", "LARP_UPSCALER_SCALE", (
+        ("0.667", "Quality"), ("0.58", "Balanced"), ("0.5", "Performance"), ("0.333", "Ultra performance")),
+        "Render size while DLSS or FSR upscales"),
+    _larp_menu("sharpening", "Upscaler sharpening", "LARP_SHARPENING", (
+        ("off", "Off"), *((f"0.{n}", f"0.{n}") for n in range(1, 10)), ("1", "1")),
+        "FSR's sharpening under FSR, NVIDIA Image Scaling's under DLSS"),
+    _larp_menu("frame_generation", "Frame generation", "LARP_FRAME_GENERATION", (
+        ("off", "Off"), ("2x", "2x"), ("3x", "3x"), ("4x", "4x")),
+        "Pictures generated between the title's frames (FSR makes one); needs DLSS or FSR upscaling"),
+    _larp_menu("frame_generator", "Frame generator", "LARP_FRAME_GENERATOR", (
+        ("dlss", "NVIDIA DLSS"), ("fsr", "AMD FSR")),
+        "What generates the pictures between frames; either works with either upscaler"),
+    _larp_menu("reflex", "NVIDIA Reflex", "LARP_REFLEX", (("off", "Off"), ("on", "On"), ("boost", "Boost")),
+        "Lower latency on NVIDIA cards; Boost also holds the card at its highest clock"),
+    _larp_menu("texture_detail", "Texture detail", "LARP_TEXTURE_DETAIL", (
+        ("full", "Full"), ("1", "1 level down"), ("2", "2 levels down")),
+        "Streamed textures coarser than the title asks, for a card whose memory fills"),
+    Choice("dlss_preset", "DLSS preset", (
+        Option("m", "M (larp's)"),
+        *(Option(letter.lower(), letter, settings=(("LARP_DLSS_PRESET", letter),)) for letter in "ABCDEFGHIJKLNO"),
+    ), tip="The DLSS model preset (LARP_DLSS_PRESET)."),
+    Choice("stream_budget", "Streamed memory budget", (
+        Option("default", "The title's"),
+        *(Option(mb, f"{int(mb) // 1000} GB" if mb.endswith("000") else f"{mb} MB", args=("--stream-budget", mb))
+          for mb in ("5000", "4000", "3000", "2000")),
+    ), tip="--stream-budget: the title's budget for streamed textures and geometry, lower only (6236 MB as a "
+           "Series X, 3977 as a Series S). For a card whose memory fills."),
+    Choice("card_budget", "Card memory budget", (
+        Option("default", "The system's"),
+        *(Option(mb, f"{int(mb) // 1024} GB", args=("--card-budget", mb)) for mb in ("12288", "10240", "8192", "6144")),
+    ), tip="--card-budget: the card memory larp goes by, where lower than the system's, for a card other programs share."),
+    Choice("panel", "Performance panel (F9)", (
+        Option("hidden", "Hidden at start"),
+        Option("shown", "Shown at start", settings=(("LARP_PERF_OVERLAY", "1"),)),
+    ), tip="LARP_PERF_OVERLAY: frame rate and time and memory, toggled with F9."),
+    Choice("cores", "Thread placement", (
+        Option("fast", "Fast cores"),
+        Option("title", "As the title asks", settings=(("LARP_CORES", "title"),)),
+        Option("free", "Not bound", settings=(("LARP_CORES", "free"),)),
+    ), tip="LARP_CORES: where the title's threads run."),
+    # Last: what follows `--` goes to the title.
+    Choice("intro", "Intro video", (
+        Option("skip", "Skip", args=("--", "-skipToIIS")),
+        Option("play", "Play"),
+    ), tip="The title's -skipToIIS, which larp's series-x.cmd passes unless given -Intro."),
+)
+LARP_LINUX = dict(
+    runtime="proton",
+    launch_note="Linux runs through Proton, which larp's team does not test; it is made for Windows and NVIDIA cards.",
+    native_d3dcompiler=True,
+)
+LARP_COMMON = dict(
+    command=LARP_LAUNCH,
+    options_hint=LARP_OPTIONS,
+    shader_cache="larp",
+    setting_prefix="LARP_",
+    console_modes=VICTORY_CONSOLES,
+    choices=LARP_CHOICES,
+    choice_args_last=True,
+)
+LARP_REQUIREMENTS = ("An NVIDIA card with a current driver, as larp's team says; AMD cards get FSR.",)
+# Built from src.zip: shaders/replace's HLSL is compiled with dxc into target/shader-replace, which larp finds beside
+# a cross-built exe but not beside a Windows one, so it is named. DLSS and FSR come from the launcher's downloads.
+LARP_SOURCE_COMMON = dict(
+    **LARP_COMMON,
+    launch_paths=(("LARP_DATA_DIR", "data"), ("LARP_SHADER_REPLACE", "{repo}/target/shader-replace")),
+    streamline=True,
+    streamline_env="LARP_DLSS_PATH",
+    fidelityfx=True,
+    fidelityfx_env="LARP_FSR_PATH",
+)
+LARP_SOURCE_RECIPES = {
+    "linux": Recipe(
+        dependencies=("cargo", "cargo-xwin", "clang-cl", "lld-link"),
+        needs_dxc=True,
+        steps=(Step(("cargo", "xwin", "build", "--locked", "--release", "--target", "x86_64-pc-windows-msvc",
+                     "--target-dir", "target", "-p", "larp"), "Cross-compile larp for Windows"),),
+        artifact="target/x86_64-pc-windows-msvc/release/larp.exe",
+        requirements=(
+            "Install Rust with rustup, LLVM with clang-cl and lld-link, and cargo-xwin (cargo install --locked "
+            "cargo-xwin). The source selects its own Rust toolchain.",
+            "Its replacement shaders are compiled with DXC: put dxc on the PATH or name it in DXC.",
+            *LARP_REQUIREMENTS,
+        ),
+        rust_target="x86_64-pc-windows-msvc",
+        **LARP_SOURCE_COMMON,
+        **LARP_LINUX,
+    ),
+    "windows": Recipe(
+        dependencies=("cargo",),
+        steps=(Step(("cargo", "build", "--locked", "--release", "--target-dir", "target", "-p", "larp"),
+                    "Build larp for Windows"),),
+        artifact="target/release/larp.exe",
+        runtime="native",
+        requirements=(
+            "Install Rust with rustup, Visual Studio C++ Build Tools and the Windows SDK (its dxc compiles the "
+            "replacement shaders).",
+            "On Windows 10, the package's D3D12 folder (Microsoft's newer Direct3D 12) may be needed beside larp.exe.",
+            *LARP_REQUIREMENTS,
+        ),
+        **LARP_SOURCE_COMMON,
+    ),
+}
+# larp.zip as packed: bin\larp.exe with Microsoft's Direct3D 12 runtime, SDL3, the compiled replacement shaders and
+# DLSS's and FSR's DLLs beside it (the same files, by SHA-256, the launcher fetches from NVIDIA and AMD).
+LARP_PACKAGE_COMMON = dict(
+    **LARP_COMMON,
+    dependencies=(),
+    steps=(),
+    artifact="bin/larp.exe",
+    launch_paths=(("LARP_DATA_DIR", "data"), ("LARP_DLSS_PATH", "{repo}/bin/dlss"), ("LARP_FSR_PATH", "{repo}/bin/fsr")),
+)
+LARP_PACKAGE_RECIPES = {
+    "linux": Recipe(requirements=LARP_REQUIREMENTS, **LARP_PACKAGE_COMMON, **LARP_LINUX),
+    "windows": Recipe(requirements=("Windows 10 or 11 x64.", *LARP_REQUIREMENTS), runtime="native", **LARP_PACKAGE_COMMON),
+}
+
 PROJECTS = (
     Project(
         key="xcl",
@@ -1754,6 +1913,32 @@ PROJECTS = (
         recipes=NVIDIA_RT_RECIPES,
         game_input="file",
         accent="#b7e36a",
+    ),
+    Project(
+        key="cnf",
+        name="CNF (larp)",
+        description="CNF's larp, a VIctory fork for NVIDIA cards with DLSS, FSR and frame generation, built from its src.zip.",
+        repository="",
+        setup_url="",
+        recipes=LARP_SOURCE_RECIPES,
+        game_input="file",
+        accent="#f2c14e",
+        bundle="src",
+        bundle_name="CNF source",
+        bundle_marker=".larp-root",
+    ),
+    Project(
+        key="cnf_package",
+        name="CNF (larp, prebuilt)",
+        description="CNF's larp as its team built it, imported from larp.zip: nothing to compile.",
+        repository="",
+        setup_url="",
+        recipes=LARP_PACKAGE_RECIPES,
+        game_input="file",
+        accent="#d9a62e",
+        bundle="larp",
+        bundle_name="larp",
+        bundle_marker="bin/larp.exe",
     ),
     Project(
         key="whiplash_nvidia",

@@ -44,14 +44,14 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "managed", "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton"],
+                ["proton", "managed", "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
                 {project.key: recipe_for(project) and recipe_for(project).runtime for project in PROJECTS},
                 {"xcl": "native", "tuxbox": None, "cool_fox": "native", "foxhound": "native", "nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
-                 "miranda": "native", "nvidia_rt": "native", "whiplash_nvidia": "native", "whiplash_amd": "native"},
+                 "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
             self.assertTrue(all(recipe_for(project) is None for project in PROJECTS))
@@ -214,6 +214,8 @@ class RecipeTests(unittest.TestCase):
             "whiplash_nvidia": ["layer.exe", "play", "Game.exe", "--flag", "value"],
             "whiplash_amd": ["layer.exe", "run", "Game.exe", "--console", "series-s", "--execute", "--flag", "value"],
             "tuxbox": ["python", "tuxbox.py", "run", "--flag", "value", "Game.exe"],
+            "cnf": ["layer.exe", "run", "Game.exe", "--execute", "--console", "series-s", "--flag", "value"],
+            "cnf_package": ["layer.exe", "run", "Game.exe", "--execute", "--console", "series-s", "--flag", "value"],
         }
         for project in PROJECTS:
             for host, recipe in project.recipes.items():
@@ -387,8 +389,9 @@ class LibraryTests(unittest.TestCase):
             self.library.build(project, False, runner)
         with self.assertRaisesRegex(OperationError, "no Pack-Layer folder"):
             self.library.import_bundle(project, self.root, runner)
-        # The layer's own folder is taken for the extracted one.
-        self.assertEqual(self.library.bundle_root(project, layer), extracted)
+        # The layer's folder is found from the extracted one or from itself.
+        self.assertEqual(self.library.bundle_root(project, layer), layer)
+        self.assertEqual(self.library.bundle_root(project, extracted), layer)
 
         self.assertTrue(self.library.import_bundle(project, layer, runner))
         source = self.library.source(project)
@@ -409,6 +412,50 @@ class LibraryTests(unittest.TestCase):
         second = self.library.build(project, False, runner)
         self.assertNotEqual(second, first)
         self.assertEqual(self.git(source, "rev-list", "--count", "HEAD"), "2")
+
+    def test_cnf_imports_its_built_package_or_its_source_and_names_its_folders(self):
+        downloads = self.root / "Downloads"
+        package = downloads / "larp-unpacked"  # larp.zip has no top folder: any name is taken
+        (package / "bin" / "dlss").mkdir(parents=True)
+        (package / "bin" / "larp.exe").write_bytes(b"MZ built by the team")
+        (package / "series-x.cmd").write_text("@echo off\n", encoding="utf-8")
+        source_zip = downloads / "src"
+        source_zip.mkdir()
+        (source_zip / ".larp-root").write_text("marker\n", encoding="utf-8")
+        built, source = (next(project for project in PROJECTS if project.key == key) for key in ("cnf_package", "cnf"))
+        self.assertEqual(self.library.bundle_root(built, package), package)
+        self.assertIsNone(self.library.bundle_root(built, downloads))
+        self.assertEqual(self.library.bundle_root(source, downloads), source_zip)
+        self.assertEqual(self.library.bundle_root(source, source_zip), source_zip)
+        self.assertEqual(self.library.bundle_root(source, package), source_zip)  # beside the package's folder
+        self.assertIsNone(self.library.bundle_root(source, self.root))
+
+        runner = Runner(self.output.append)
+        self.assertTrue(self.library.import_bundle(built, package, runner))
+        revision = self.library.build(built, False, runner)
+        program = self.library.source(built) / "bin" / "larp.exe"
+        # The team's program is the checkout's own: a build keeps it, and so does deleting the build.
+        self.assertEqual(program.read_bytes(), b"MZ built by the team")
+        self.assertEqual(self.library.revision(built), revision)
+        with patch.object(sys, "platform", "win32"):
+            with patch.object(runner, "run") as run:
+                self.library.launch(built, str(self.game), None, runner, console_mode="series-s",
+                                    choices={"upscaler": "dlss", "stream_budget": "4000"}, options="--card-budget 6000")
+                command, env = run.call_args.args[0], run.call_args.kwargs["env"]
+        # The picked arguments come after Launch options', so the intro's `--` stays last.
+        self.assertEqual(command[1:], ["run", str(self.game), "--execute", "--console", "series-s",
+                                       "--card-budget", "6000", "--stream-budget", "4000", "--", "-skipToIIS"])
+        self.assertEqual(env["LARP_DLSS_PATH"], str(self.library.source(built) / "bin" / "dlss"))
+        self.assertEqual(env["LARP_DATA_DIR"], str(self.library.project_dir(built) / "runtime" / "data"))
+        self.assertEqual((env["LARP_UPSCALER"], env["LARP_FRAME_RATE"]), ("dlss", "60"))
+        self.assertNotIn("LARP_REFLEX", env)  # left to the F10 menu
+        self.library.delete_build(built, runner)
+        self.assertTrue(program.is_file())
+
+        recipe = source.recipes["windows"]
+        self.assertEqual((recipe.streamline_env, recipe.fidelityfx_env), ("LARP_DLSS_PATH", "LARP_FSR_PATH"))
+        self.assertIn(("LARP_SHADER_REPLACE", "{repo}/target/shader-replace"), recipe.launch_paths)
+        self.assertTrue(source.recipes["linux"].needs_dxc)
 
     def test_clone_build_update_and_launch(self):
         first = self.git(self.origin, "rev-parse", "HEAD")
