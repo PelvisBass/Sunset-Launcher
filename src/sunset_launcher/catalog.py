@@ -38,6 +38,8 @@ class Recipe:
     # Shown in the Launch options field. {options} in command marks where its arguments go.
     options_hint: str = ""
     launch_env: tuple[tuple[str, str], ...] = ()
+    # More of the same for one graphics card vendor ("nvidia" or "amd"), as the layer's own launch script picks them.
+    gpu_env: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
     # Console models a run can present, default first: "auto", "series-x" or "series-s". A layer takes the
     # choice as {console_mode} in its command, or through console_env with console_env_values per mode.
     console_modes: tuple[str, ...] = ()
@@ -82,6 +84,11 @@ class Recipe:
     # and <setting_prefix>FIDELITYFX_DIR (larp loads DLSS's and FSR's own DLLs from LARP_DLSS_PATH and LARP_FSR_PATH).
     streamline_env: str = ""
     fidelityfx_env: str = ""
+
+
+def launch_settings(recipe: Recipe, vendor: str) -> tuple[tuple[str, str], ...]:
+    """The settings a layer starts with: its own, then those for this graphics card's vendor."""
+    return (*recipe.launch_env, *dict(recipe.gpu_env).get(vendor, ()))
 
 
 @dataclass(frozen=True)
@@ -792,10 +799,29 @@ LARP_LAUNCH = ("{artifact}", "run", "{game}", "--execute", "--console", "{consol
 LARP_OPTIONS = "e.g. --card-budget 6000 LARP_DLSS_PRESET=K · larp's own options"
 
 
+# Under Proton, larp starts with what its team's linux/run.sh (in their linux-proton zips) sets: vkd3d-proton keeps
+# pipelines in larp's cache rather than a second one of its own, DirectStorage gets more workers, staging and a
+# 64 GB store, the title aims for 60 fps, and the card's vendor picks NVAPI and the device to use (a laptop's NVIDIA
+# card over its integrated one) or RADV. Its DLSS, Reflex and frame generation defaults stay the F10 menu's.
+_CPUS = os.cpu_count() or 8
 LARP_LINUX = dict(
     runtime="proton",
-    launch_note="Linux runs through Proton, which larp's team does not test; it is made for Windows and NVIDIA cards.",
+    launch_note="Linux runs through Proton with the settings of larp's own Linux script. With LARP_PIPELINE_BLOBS=0 "
+                "in Launch options, add VKD3D_CONFIG= too, as that script leaves vkd3d-proton's cache setting out then.",
     native_d3dcompiler=True,
+    launch_env=(
+        ("VKD3D_CONFIG", "pipeline_library_app_cache"),
+        ("LARP_FRAME_RATE", "60"),
+        ("LARP_DSTORAGE_WORKERS", str(min(16, max(4, _CPUS * 2 // 3)))),
+        ("LARP_DSTORAGE_STAGING_MB", "128"),
+        ("LARP_DSTORAGE_CACHE_GB", "64"),
+    ),
+    gpu_env=(
+        ("nvidia", (
+            ("PROTON_FORCE_NVAPI", "1"), ("VKD3D_FILTER_DEVICE_NAME", "NVIDIA"), ("DXVK_FILTER_DEVICE_NAME", "NVIDIA"),
+        )),
+        ("amd", (("AMD_VULKAN_ICD", "RADV"),)),
+    ),
 )
 LARP_COMMON = dict(
     command=LARP_LAUNCH,

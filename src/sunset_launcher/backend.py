@@ -21,10 +21,10 @@ from pathlib import Path
 from threading import Event, Lock, Timer
 
 from . import downloads, saves
-from .catalog import Project, Recipe, all_projects
+from .catalog import Project, Recipe, all_projects, launch_settings
 from .proton import ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch
 from .shader_cache import cache_files, configure_gpu_cache, configure_shader_cache, remove_cache_file
-from .sysinfo import process_tree, suspend_processes
+from .sysinfo import gpu_vendor, process_tree, suspend_processes
 from .winsetup import detect as detect_build_tools
 from .winsetup import missing as missing_build_tools
 from .winsetup import with_tool_folders
@@ -810,8 +810,19 @@ class Library:
     @staticmethod
     def bundle_root(project: Project, folder: Path) -> Path | None:
         """The layer's folder in an extracted zip: in the folder chosen, beside it (another layer's folder of the same
-        zip), or the folder itself when the layer has a marker of its own."""
-        candidates = [folder / project.bundle, folder.parent / project.bundle]
+        zip), or the folder itself when the layer has a marker of its own. The folder's name is matched whatever its
+        case: larp's Linux zips hold Larp/."""
+
+        def named(parent: Path) -> list[Path]:
+            exact = parent / project.bundle
+            try:
+                others = sorted(child for child in parent.iterdir()
+                                if child.name.lower() == project.bundle.lower() and child != exact)
+            except OSError:
+                others = []
+            return [exact, *others]
+
+        candidates = [*named(folder), *named(folder.parent)]
         if project.bundle_marker != "Cargo.toml":
             candidates.insert(0, folder)
         return next((candidate for candidate in candidates if (candidate / project.bundle_marker).is_file()), None)
@@ -1074,7 +1085,7 @@ class Library:
         """Build a launch-style command with the runtime, cache and setting environment a launch uses."""
         option_env, option_args = parse_launch_options(options)
         user_settings = dict(option_env)
-        launch_env = recipe.launch_env
+        launch_env = launch_settings(recipe, gpu_vendor())
         if (settings_as_args and recipe.settings_arg) or recipe.settings_words:
             # The user's entries come after the layer's, so they win.
             prefix = recipe.setting_prefix

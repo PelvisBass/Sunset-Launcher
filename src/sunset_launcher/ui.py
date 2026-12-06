@@ -27,12 +27,12 @@ from .backend import (
     Cancelled, Library, OperationError, Runner, SetupRequired, WarmupProgress, host_environment,
     parse_launch_options, parse_warmup_progress, recipe_for,
 )
-from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects
+from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects, launch_settings
 from .saves_ui import SavesPage
 from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
 from .proton import ProtonInstall, custom_proton, discover_proton, prepared_wine_prefix, proton_supported
-from .sysinfo import available_memory, process_tree_memory
+from .sysinfo import available_memory, gpu_vendor, process_tree_memory
 from .warmup import WarmupTracker, format_bytes, format_duration
 
 LIBRARY_PAGE, INSTALL_PAGE, CUSTOM_PAGE, WARMUP_PAGE, SAVES_PAGE, ACTIVITY_PAGE = range(6)
@@ -1610,7 +1610,7 @@ class MainWindow(QMainWindow):
         self.note.setVisible(bool(note))
         self.repository.setEnabled(bool(project.repository) and not project.upstream_unavailable)
         self.repository.setToolTip(project.upstream_unavailable or _no_repository(project))
-        self.preset.setVisible(recipe is not None and bool(recipe.launch_env))
+        self.preset.setVisible(recipe is not None and bool(launch_settings(recipe, gpu_vendor())))
         self.edit_recipe.setVisible(project.custom)
         self._restore_proton()
         modes = recipe.console_modes if recipe is not None else ()
@@ -2320,7 +2320,7 @@ class MainWindow(QMainWindow):
         recipe = recipe_for(project)
         if recipe is None:
             return
-        entries = list(recipe.launch_env)
+        entries = list(dict(launch_settings(recipe, gpu_vendor())).items())
         if not entries:
             return
         dialog = QDialog(self)

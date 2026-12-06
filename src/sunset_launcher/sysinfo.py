@@ -1,9 +1,10 @@
-"""Memory readings for the warm-up page."""
+"""Memory readings for the warm-up page, and the graphics card vendor a launch is tuned for."""
 
 from __future__ import annotations
 
 import os
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 
@@ -163,3 +164,21 @@ def process_tree_memory(root: int, proc: Path = Path("/proc")) -> int | None:
         except (OSError, ValueError, IndexError):
             pass
     return total if found else None
+
+
+GPU_VENDORS = {"0x10de": "nvidia", "0x1002": "amd"}
+
+
+def gpu_vendor(drm: Path = Path("/sys/class/drm")) -> str:
+    """"nvidia" or "amd" for the graphics cards Linux lists (NVIDIA first: a laptop's discrete card is the one games
+    run on), or "" when neither is found or the system is not Linux."""
+    if not sys.platform.startswith("linux"):
+        return ""
+    found = set()
+    try:
+        for vendor in drm.glob("card*/device/vendor"):
+            with suppress(OSError):
+                found.add(GPU_VENDORS.get(vendor.read_text(encoding="ascii").strip().lower(), ""))
+    except OSError:
+        return ""
+    return next((name for name in ("nvidia", "amd") if name in found), "")

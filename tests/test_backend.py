@@ -427,6 +427,48 @@ class LibraryTests(unittest.TestCase):
         self.assertIn(("LARP_SHADER_REPLACE", "{repo}/target/shader-replace"), recipe.launch_paths)
         self.assertTrue(source.recipes["linux"].needs_dxc)
 
+    def test_cnf_takes_larps_linux_zip_and_its_linux_script_settings(self):
+        from sunset_launcher.catalog import launch_settings
+        from sunset_launcher.sysinfo import gpu_vendor
+
+        # larp's linux-proton zips hold a Larp/ folder: found from the folder the zip was extracted to, or itself.
+        extracted = self.root / "Downloads" / "larp-v1.1.12-linux-proton-FULL"
+        package = extracted / "Larp"
+        (package / "bin").mkdir(parents=True)
+        (package / "bin" / "larp.exe").write_bytes(b"MZ built by the team")
+        (package / "linux").mkdir()
+        built = next(project for project in PROJECTS if project.key == "cnf_package")
+        self.assertEqual(self.library.bundle_root(built, extracted), package)
+        self.assertEqual(self.library.bundle_root(built, package), package)
+
+        # The card's vendor, as Linux lists it: NVIDIA wins over an integrated AMD or Intel one.
+        drm = self.root / "drm"
+        for card, vendor in (("card0", "0x1002"), ("card1", "0x10DE\n"), ("card2", "0x8086")):
+            (drm / card / "device").mkdir(parents=True)
+            (drm / card / "device" / "vendor").write_text(vendor, encoding="ascii")
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(gpu_vendor(drm), "nvidia")
+            (drm / "card1" / "device" / "vendor").unlink()
+            self.assertEqual(gpu_vendor(drm), "amd")
+            self.assertEqual(gpu_vendor(self.root / "none"), "")
+        with patch.object(sys, "platform", "win32"):
+            self.assertEqual(gpu_vendor(drm), "")
+
+        for key in ("cnf", "cnf_package"):
+            project = next(project for project in PROJECTS if project.key == key)
+            linux = dict(launch_settings(project.recipes["linux"], "nvidia"))
+            self.assertEqual(linux["VKD3D_CONFIG"], "pipeline_library_app_cache")
+            self.assertEqual((linux["LARP_DSTORAGE_STAGING_MB"], linux["LARP_DSTORAGE_CACHE_GB"]), ("128", "64"))
+            self.assertTrue(4 <= int(linux["LARP_DSTORAGE_WORKERS"]) <= 16)
+            self.assertEqual((linux["PROTON_FORCE_NVAPI"], linux["VKD3D_FILTER_DEVICE_NAME"]), ("1", "NVIDIA"))
+            # DLSS, Reflex and frame generation stay the F10 menu's.
+            self.assertFalse({"LARP_UPSCALER", "LARP_REFLEX", "LARP_FRAME_GENERATION"} & set(linux))
+            amd = dict(launch_settings(project.recipes["linux"], "amd"))
+            self.assertEqual(amd["AMD_VULKAN_ICD"], "RADV")
+            self.assertNotIn("PROTON_FORCE_NVAPI", amd)
+            self.assertNotIn("AMD_VULKAN_ICD", dict(launch_settings(project.recipes["linux"], "")))
+            self.assertEqual(launch_settings(project.recipes["windows"], "nvidia"), ())
+
     def test_clone_build_update_and_launch(self):
         first = self.git(self.origin, "rev-parse", "HEAD")
         self.assertEqual(self.build(), first)
