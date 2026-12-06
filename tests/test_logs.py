@@ -5,7 +5,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from sunset_launcher.logs import open_run_log, prune_run_logs
+from datetime import datetime
+
+from sunset_launcher.logs import log_name, open_run_log, prune_run_logs
 
 
 class LogTests(unittest.TestCase):
@@ -43,6 +45,31 @@ class LogTests(unittest.TestCase):
             self.assertFalse(oldest.exists())
             self.assertEqual(set(directory.iterdir()), {current, previous})
             self.assertEqual(current.read_text(encoding="utf-8"), "Current run\n")
+
+    def test_a_log_is_named_by_when_and_what(self):
+        when = datetime(2026, 12, 7, 9, 40, 54)
+        self.assertEqual(log_name("CNF (larp) build", when), "2026-12-07 09-40-54 CNF (larp) build.log")
+        self.assertEqual(log_name('a/b:c*d? build', when), "2026-12-07 09-40-54 a-b-c-d- build.log")
+        self.assertEqual(log_name("", when), "2026-12-07 09-40-54 job.log")
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            with open_run_log(directory, "Darner build") as (first, _), open_run_log(directory, "Darner build") as (second, _):
+                self.assertTrue(first.name.endswith(" Darner build.log"))
+                self.assertNotEqual(first, second)
+
+    def test_old_and_new_names_are_both_rotated(self):
+        with TemporaryDirectory() as folder:
+            directory = Path(folder)
+            old = self.write_log(directory, 1, 100)
+            newer = []
+            for index, label in enumerate(("Darner build", "CNF (larp) source check"), start=2):
+                path = directory / log_name(label, datetime(2026, 12, 7, 9, 0, index))
+                path.write_text("x", encoding="utf-8")
+                os.utime(path, (100 * index, 100 * index))
+                newer.append(path)
+            prune_run_logs(directory)
+            self.assertFalse(old.exists())
+            self.assertEqual(set(directory.iterdir()), set(newer))
 
     def test_rotation_does_not_follow_linked_logs_or_log_directory(self):
         with TemporaryDirectory() as folder:

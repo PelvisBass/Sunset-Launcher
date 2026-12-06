@@ -8,7 +8,10 @@ from pathlib import Path
 from uuid import uuid4
 
 
-_LOG_NAME = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.log")
+# Logs the launcher wrote: "2026-12-07 09-40-54 CNF (larp) build.log", and before 1.0.1 "20261207-094054-f47f24.log".
+_LOG_NAME = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.log|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}-[0-9]{2}-[0-9]{2} [^/\\]*\.log")
+# Characters Windows does not allow in a file name.
+_UNSAFE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
 def _check_directory(directory: Path) -> None:
@@ -39,11 +42,20 @@ def prune_run_logs(directory: Path, *, current: Path | None = None) -> None:
         path.unlink(missing_ok=True)
 
 
+def log_name(label: str, when: datetime | None = None) -> str:
+    """A log's file name: when it started, then what it was for, so a person can tell the logs apart."""
+    label = " ".join(_UNSAFE.sub("-", label).split()).strip(" .")[:80].rstrip(" .") or "job"
+    return f"{(when or datetime.now()).strftime('%Y-%m-%d %H-%M-%S')} {label}.log"
+
+
 @contextmanager
-def open_run_log(directory: Path):
+def open_run_log(directory: Path, label: str = ""):
     directory.mkdir(parents=True, exist_ok=True)
     _check_directory(directory)
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = directory / f"{timestamp}-{uuid4().hex[:6]}.log"
+    name = log_name(label)
+    path = directory / name
+    if path.exists():
+        # Two jobs in the same second.
+        path = directory / f"{name.removesuffix('.log')} {uuid4().hex[:6]}.log"
     with path.open("x", encoding="utf-8", buffering=1) as stream:
         yield path, stream

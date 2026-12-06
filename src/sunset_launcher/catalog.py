@@ -640,13 +640,15 @@ LARP_SOURCE_RECIPES = {
     ),
     "windows": Recipe(
         dependencies=("cargo",),
+        needs_dxc=True,
         steps=(Step(("cargo", "build", "--locked", "--release", "--target-dir", "target", "-p", "larp"),
                     "Build larp for Windows"),),
         artifact="target/release/larp.exe",
         runtime="native",
         requirements=(
-            "Install Rust with rustup, Visual Studio C++ Build Tools and the Windows SDK (its dxc compiles the "
-            "replacement shaders).",
+            "Install Rust with rustup and Visual Studio C++ Build Tools. The launcher downloads Microsoft's current "
+            "DirectX Shader Compiler for the replacement shaders (a Windows SDK's own can be too old); set DXC to "
+            "use another.",
             "On Windows 10, the package's D3D12 folder (Microsoft's newer Direct3D 12) may be needed beside larp.exe.",
             *LARP_REQUIREMENTS,
         ),

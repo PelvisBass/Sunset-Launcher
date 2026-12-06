@@ -123,6 +123,23 @@ FIDELITYFX = Archive(
     direct=True,
 )
 
+# Microsoft's DirectX Shader Compiler for building larp on Windows. larp's build script otherwise takes the newest
+# Windows Kits' dxc, and an older Windows SDK's (before 1.6) refuses its shaders' HLSL 2021.
+DXC = Archive(
+    label="Microsoft's DirectX Shader Compiler 1.10.2611",
+    url="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip",
+    folder="dxc-1.10.2611",
+    size_text="about 26 MB",
+    members=(
+        Member("bin/x64/dxc.exe", "dxc.exe", "b72f208e5df4d40c7eb52a241942f49f88dccc377af6701b4b575f80a8b1cc0c"),
+        Member("bin/x64/dxcompiler.dll", "dxcompiler.dll",
+               "518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238"),
+        Member("bin/x64/dxil.dll", "dxil.dll", "5f85c590a2580c261c8969d1667b8ffeb9bd4bb4e983e067ec880ae4e7039b85"),
+        Member("LICENSE-MS.txt", "LICENSE-MS.txt", None),
+        Member("LICENSE-LLVM.txt", "LICENSE-LLVM.txt", None),
+    ),
+)
+
 # Where Linux distributions keep their certificate bundle. A bundled OpenSSL looks where its build system kept it.
 _CA_BUNDLES = (
     "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem",
@@ -221,12 +238,12 @@ def fetch(archive: Archive, root: Path, output: Callable[[str], None], *, timeou
         # zipfile reports a failed read as a bad archive. The read's own error says more.
         raise OSError(str(error.__context__ or error)) from error
     for member in missing:
-        try:
-            info = zip_file.getinfo(member.path)
-        except KeyError:
+        # Some archives (DXC's) store Windows paths, which zipfile keeps as they are except on Windows.
+        info = next((item for item in zip_file.infolist() if item.filename.replace("\\", "/") == member.path), None)
+        if info is None:
             if member.sha256 is None:
                 continue
-            raise OSError(f"{member.path} is not in {archive.url}.") from None
+            raise OSError(f"{member.path} is not in {archive.url}.")
         with zip_file.open(info) as source:
             _save(source, target, member, check)
         output(f"  {member.name}  {info.file_size / 2**20:.1f} MB\n")

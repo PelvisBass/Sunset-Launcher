@@ -56,3 +56,5 @@ class CommandTests(unittest.TestCase):
         self.assertIn("winget install --id Rustlang.Rustup -e", message)
         self.assertTrue(message.startswith("Missing: Git, Rust.\nTo install on Windows"))
         self.assertIn("Microsoft.VisualStudio.BuildTools", build_tools)
+        with patch.object(sys, "platform", "win32"):
+            self.assertIn("DirectXShaderCompiler/releases", describe_missing(["DirectX Shader Compiler (dxc or DXC)"]))

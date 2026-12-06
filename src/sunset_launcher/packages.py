@@ -132,7 +132,8 @@ def install_commands(tools: Iterable[str], distro: Distro | None = None) -> list
     """Commands that install these tools here: one package manager line, then anything installed another way."""
     keys = list(dict.fromkeys(_tool_key(tool) for tool in tools))
     if sys.platform == "win32":
-        return list(dict.fromkeys(WINGET[key.lower()] for key in keys if key.lower() in WINGET))
+        return list(dict.fromkeys(WINGET.get(key.lower()) or INSTEAD[key] for key in keys
+                                  if key.lower() in WINGET or key == "dxc"))
     distro = distro or linux_distro()
     packages: list[str] = []
     other: list[str] = []

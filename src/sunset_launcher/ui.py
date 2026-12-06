@@ -637,7 +637,13 @@ class Job(QObject):
             # A look-up has no row of its own to show states on until it is saved; a scan or a change list leaves
             # the row's state as it was.
             shader_job = self.action in {"shader_scan", "shader_clear", "detect", "scan", "changes"}
-            with (nullcontext((None, None)) if read_only else open_run_log(logs)) as (path, log):
+            what = {
+                "build": "build", "update": "update", "launch": "launch", "warm": "warm-up", "delete": "delete",
+                "shader_clear": "clear shader cache", "detect": "look-up", "scan": "source check",
+            }.get(self.action, self.action)
+            names = ", ".join(project.name for project in self.projects) or "Build tools"
+            label = f"{names} {what}" if self.projects or not self.install_tools else "Build tools install"
+            with (nullcontext((None, None)) if read_only else open_run_log(logs, label)) as (path, log):
                 def output(message: str):
                     if log is not None:
                         log.write(message)

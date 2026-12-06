@@ -108,6 +108,12 @@ class FetchTests(unittest.TestCase):
         downloads.fetch(archive, self.root, self.output.append)
         self.assertEqual(len(server.requests), count)
 
+    def test_an_archive_with_windows_paths_is_read_on_any_system(self):
+        # DXC's release zip stores bin\\x64\\dxc.exe; zipfile keeps the backslashes except on Windows.
+        self.files = {"bin\\x64\\layer.dll": self.dll, "license.txt": b"terms"}
+        folder = downloads.fetch(self.archive(self.serve().url), self.root, self.output.append)
+        self.assertEqual((folder / "layer.dll").read_bytes(), self.dll)
+
     def test_a_file_that_does_not_match_its_checksum_is_not_kept(self):
         server = self.serve()
         with self.assertRaisesRegex(OSError, "did not match its expected SHA-256"):
@@ -221,6 +227,29 @@ class LayerFileTests(unittest.TestCase):
         self.assertNotIn("WINEDLLOVERRIDES", env)
         self.assertIn("Could not download Microsoft's D3DCompiler 47: offline", "".join(self.output))
         self.assertIn("Series S may not draw", "".join(self.output))
+
+    def test_larp_on_windows_builds_its_shaders_with_microsofts_current_dxc(self):
+        recipe = self.project("cnf").recipes["windows"]
+        with patch.object(sys, "platform", "win32"), patch.object(downloads, "fetch") as fetch:
+            env: dict[str, str] = {}
+            self.library._provide_dxc(recipe, env, self.runner)
+            self.assertEqual(fetch.call_args.args[0], downloads.DXC)
+            self.assertEqual(env["DXC"], str(downloads.folder(downloads.DXC, self.library.downloads_root()) / "dxc.exe"))
+            # A DXC the user named is kept, and nothing is fetched.
+            fetch.reset_mock()
+            named = {"DXC": r"C:\\tools\\dxc.exe"}
+            self.library._provide_dxc(recipe, named, self.runner)
+            fetch.assert_not_called()
+            self.assertEqual(named, {"DXC": r"C:\\tools\\dxc.exe"})
+            # A failed download leaves DXC unset, so the tool check names it.
+            fetch.side_effect = OSError("offline")
+            failed: dict[str, str] = {}
+            self.library._provide_dxc(recipe, failed, self.runner)
+            self.assertNotIn("DXC", failed)
+            self.assertIn("Could not download Microsoft's DirectX Shader Compiler", "".join(self.output))
+        with patch.object(sys, "platform", "linux"), patch.object(downloads, "fetch") as fetch:
+            self.library._provide_dxc(self.project("cnf").recipes["linux"], {}, self.runner)
+            fetch.assert_not_called()
 
     @patch.object(sys, "platform", "win32")
     def test_windows_uses_its_own_compiler(self):

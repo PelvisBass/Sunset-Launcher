@@ -788,6 +788,14 @@ class Library:
             env["PATH"] = os.pathsep.join([*map(str, extra), env.get("PATH", os.defpath)])
         return env
 
+    def _provide_dxc(self, recipe: Recipe, env: dict[str, str], runner: Runner) -> None:
+        """On Windows, name a current dxc in DXC for a build that compiles shaders with it, unless DXC names one
+        already. A Windows SDK's own dxc can be too old for the source: before 1.6 it has no HLSL 2021."""
+        if not recipe.needs_dxc or sys.platform != "win32" or env.get("DXC"):
+            return
+        if self._fetch(downloads.DXC, runner, timeout=120):
+            env["DXC"] = str(downloads.folder(downloads.DXC, self.downloads_root()) / "dxc.exe")
+
     def _check_tools(self, project: Project, recipe: Recipe, env: dict[str, str]) -> None:
         path = host_environment(env).get("PATH")
         missing = [tool for tool in ("git", *recipe.dependencies) if not shutil.which(tool, path=path)]
@@ -898,6 +906,7 @@ class Library:
         if project.upstream_unavailable and (update or not (source / ".git").exists()):
             raise OperationError(project.upstream_unavailable)
         env = self._build_environment()
+        self._provide_dxc(recipe, env, runner)
         self._check_tools(project, recipe, env)
         values = self._values(project, recipe)
         steps = [(step, expand_command(step.command, values)) for step in recipe.steps]
