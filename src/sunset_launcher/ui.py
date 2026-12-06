@@ -571,6 +571,12 @@ class Job(QObject):
     warmed = Signal(str, str, str)
     # A look-up's result: (Detection, findings, revision).
     detected = Signal(object)
+    # A layer that needs something installed first: its name and what to install.
+    setup = Signal(str, str)
+    # A catalog layer's source scanned before it builds: its key, commit and findings.
+    scanned = Signal(str, str, object)
+    # What an update would bring: the layer's key and (Changes, findings).
+    changes = Signal(str, object)
     complete = Signal(str)
 
     def __init__(
@@ -627,9 +633,10 @@ class Job(QObject):
         setup_needed = 0
         try:
             logs = self.library.data / "logs"
-            read_only = self.action in {"check", "shader_scan"}
-            # A look-up has no row of its own to show states on until it is saved.
-            shader_job = self.action in {"shader_scan", "shader_clear", "detect"}
+            read_only = self.action in {"check", "shader_scan", "changes"}
+            # A look-up has no row of its own to show states on until it is saved; a scan or a change list leaves
+            # the row's state as it was.
+            shader_job = self.action in {"shader_scan", "shader_clear", "detect", "scan", "changes"}
             with (nullcontext((None, None)) if read_only else open_run_log(logs)) as (path, log):
                 def output(message: str):
                     if log is not None:
@@ -659,7 +666,7 @@ class Job(QObject):
                         "build": "Building", "update": "Updating", "launch": "Running", "warm": "Warming up",
                         "delete": "Deleting", "check": "Checking",
                         "shader_scan": "Measuring shader cache", "shader_clear": "Clearing shader cache",
-                        "detect": "Looking up",
+                        "detect": "Looking up", "scan": "Checking the source of", "changes": "Fetching the changes of",
                     }[self.action]
                     if not shader_job:
                         self.state.emit(project.key, verb)
@@ -673,6 +680,17 @@ class Job(QObject):
                             findings = custom.review(source)
                             output(f"Found: {found.kind}.\n")
                             self.detected.emit((found, findings, revision))
+                        elif self.action == "scan":
+                            revision = self.library.prepare_source(project, self.runner, self.bundle_folder)
+                            output("Reading the source…\n")
+                            findings = custom.review(self.library.source(project))
+                            output(f"{len(findings)} thing{'s' if len(findings) != 1 else ''} to look at.\n")
+                            self.scanned.emit(project.key, revision, findings)
+                        elif self.action == "changes":
+                            changes = self.library.upstream_changes(project, self.runner)
+                            findings = custom.review_diff(changes.diff)
+                            output(f"{len(changes.commits) + changes.more} new commits upstream.\n")
+                            self.changes.emit(project.key, (changes, findings))
                         elif self.action == "check":
                             check = self.library.check_update(project, self.runner)
                             output(f"{check.status}. Upstream commit {check.revision}.\n")
@@ -714,6 +732,8 @@ class Job(QObject):
                             self.state.emit(project.key, "Check unavailable")
                         elif not shader_job:
                             self.state.emit(project.key, "Needs setup")
+                        if self.action != "check":
+                            self.setup.emit(project.name, str(error))
                         output(f"Setup required: {error}\n")
                     except (OSError, OperationError, ValueError) as error:
                         failures += 1
@@ -757,6 +777,7 @@ class Job(QObject):
                     result = {
                         "launch": "Launch finished", "delete": "Build removed", "check": "Update check complete",
                         "warm": "Shader warm-up finished", "detect": "Look-up finished",
+                        "scan": "Source checked", "changes": "Changes fetched",
                         "shader_scan": "Shader cache measured", "shader_clear": "Shader cache cleanup complete",
                     }.get(self.action, "Build finished")
         except Cancelled as error:
@@ -803,6 +824,11 @@ class MainWindow(QMainWindow):
         self._last_result = ""
         # A look-up's result, shown once its job ends.
         self._detected = None
+        # What jobs found missing, shown once the job ends.
+        self._setup_needed: list[tuple[str, str]] = []
+        # Install scans and a change list, shown once their job ends.
+        self._scanned: list[tuple[str, str, list]] = []
+        self._changes: tuple[str, object] | None = None
         self._installing: set[str] = set()
         self.build_tools: tuple[winsetup.BuildTool, ...] = ()
         self.build_tools_card: BuildToolsCard | None = None
@@ -1054,6 +1080,10 @@ class MainWindow(QMainWindow):
         self.update = button("Update && build")
         self.update.setToolTip("Fetch upstream changes, fast-forward the checkout, then compile.")
         self.update.clicked.connect(self._update_selected)
+        self.see_changes = button("See changes", quiet=True)
+        self.see_changes.setToolTip("Fetch upstream and show its new commits, the files they change and anything that "
+                                    "stands out, before you update. The checkout is left as it is.")
+        self.see_changes.clicked.connect(lambda: self._start((self.selected,), "changes"))
         self.build = button("Rebuild")
         self.build.setToolTip("Compile the local checkout again.")
         self.build.clicked.connect(lambda: self._start((self.selected,), "build"))
@@ -1062,6 +1092,7 @@ class MainWindow(QMainWindow):
         self.delete.setToolTip("Remove the recorded build outputs. The layer moves back to Install, or stays on Custom.")
         self.delete.clicked.connect(self._confirm_delete)
         builds.addWidget(self.update)
+        builds.addWidget(self.see_changes)
         builds.addWidget(self.build)
         builds.addStretch()
         builds.addWidget(self.delete)
@@ -1192,21 +1223,20 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(24, 23, 24, 23)
         layout.setSpacing(12)
         layout.addWidget(label("Custom layers", "sectionTitle"))
-        experimental = label(
-            "⚠  Experimental. Detection is a best guess: check the recipe before building, and expect some layers to "
-            "need their build steps or launch command filled in by hand. Layers on the Install page are set up and "
-            "tested by hand, so prefer those where one exists.",
+        caution = label(
+            "⚠  Building runs the repository's code on your PC, so only add layers from people you trust. The "
+            "launcher's scan reads the source for common signs of trouble, but it is not a security review.",
             wrap=True,
         )
-        experimental.setObjectName("experimental")
-        experimental.setStyleSheet(
+        caution.setObjectName("caution")
+        caution.setStyleSheet(
             "color: #ffcf9a; background: #2a2018; border: 1px solid #5a4330; border-radius: 10px; padding: 9px 12px;"
         )
-        layout.addWidget(experimental)
+        layout.addWidget(caution)
         layout.addWidget(label(
             "Add a layer from its Git repository on GitHub, Codeberg, GitLab or any other Git host. The launcher reads "
-            "the repository to work out how to build and launch it, and its launch options and launch scripts, then shows what it found for you to check before anything builds. Building runs the "
-            "repository's code, so only add layers from people you trust.",
+            "the repository to work out how to build and launch it, and its launch options and launch scripts, then "
+            "shows what it found for you to check before anything builds.",
             "muted", wrap=True,
         ))
         layout.addSpacing(4)
@@ -1779,8 +1809,39 @@ class MainWindow(QMainWindow):
                 if not self._confirm_build_tools(f"{project.name} needs build tools that are not installed yet."):
                     return
                 install_tools = True
-        self._installing.update(item.key for item in projects)
-        self._start(projects, "build", install_tools=install_tools, bundle_folder=bundle_folder)
+        # The source is cloned or imported and scanned first; it builds once its review is accepted.
+        self._start(projects, "scan", install_tools=install_tools, bundle_folder=bundle_folder)
+
+    def _confirm_install(self, entries: list) -> bool:
+        from .review_ui import InstallReview
+
+        return InstallReview(self, entries).exec() == QDialog.DialogCode.Accepted
+
+    def _show_install_review(self):
+        scanned, self._scanned = self._scanned, []
+        if not scanned or self.thread is not None:
+            return
+        entries = [(self._project(key), revision, findings) for key, revision, findings in scanned]
+        if not self._confirm_install(entries):
+            self._set_summary("Install cancelled")
+            return
+        projects = tuple(project for project, _, _ in entries)
+        self._installing.update(project.key for project in projects)
+        self._start(projects, "build")
+
+    def _confirm_update(self, project: Project, changes, findings: list) -> bool:
+        from .review_ui import ChangesWindow
+
+        return ChangesWindow(self, project, changes, findings).exec() == QDialog.DialogCode.Accepted
+
+    def _show_changes(self):
+        result, self._changes = self._changes, None
+        if result is None or self.thread is not None:
+            return
+        key, (changes, findings) = result
+        project = self._project(key)
+        if self._confirm_update(project, changes, findings):
+            self._start((project,), "update")
 
     def _refresh_build_tools(self):
         if self.build_tools_card is None:
@@ -2029,6 +2090,8 @@ class MainWindow(QMainWindow):
             else upstream_unavailable or "Clone on first build, then compile the local checkout."
         )
         self.update.setEnabled(can_start_job and recipe is not None and not upstream_unavailable and has_checkout)
+        self.see_changes.setVisible(not self.selected.bundle)
+        self.see_changes.setEnabled(self.thread is None and recipe is not None and not upstream_unavailable and has_checkout)
         self.update.setText("Import newer zip && build" if self.selected.bundle else "Update && build")
         self.update.setToolTip(upstream_unavailable or (
             f"Choose the folder a newer {self.selected.bundle_name} zip was extracted to, import it, then compile."
@@ -2091,7 +2154,7 @@ class MainWindow(QMainWindow):
         self.game = QLineEdit(self._saved_game_path())
         title.setBuddy(self.game)
         self.game.setPlaceholderText("Choose a game executable for all projects…")
-        self.game.setToolTip("All projects share this path. XCL and TuxBox can also use a game folder.")
+        self.game.setToolTip("All projects share this path. The VIctory-xmem layers can also use a game folder.")
         self.game.textChanged.connect(self._refresh_actions)
         self.game.textChanged.connect(self._update_warm_card)
         self.game.editingFinished.connect(self._save_game)
@@ -2170,8 +2233,6 @@ class MainWindow(QMainWindow):
         project = self.selected
         box = QMessageBox(QMessageBox.Icon.Warning, "Clear shader cache", f"Clear the {project.name} shader cache?", parent=self)
         message = "The project will regenerate shaders and pipelines as needed on future runs."
-        if recipe_for(project).shader_cache == "tuxbox":
-            message += " This includes TuxBox’s default shader cache shared with standalone TuxBox launches."
         box.setInformativeText(message)
         clear = box.addButton("Clear cache", QMessageBox.ButtonRole.DestructiveRole)
         cancel = box.addButton(QMessageBox.StandardButton.Cancel)
@@ -2439,6 +2500,9 @@ class MainWindow(QMainWindow):
         self.worker.progress.connect(self._job_progress)
         self.worker.warmed.connect(self._job_warmed)
         self.worker.detected.connect(self._job_detected)
+        self.worker.setup.connect(lambda name, message: self._setup_needed.append((name, message)))
+        self.worker.scanned.connect(lambda key, revision, findings: self._scanned.append((key, revision, findings)))
+        self.worker.changes.connect(lambda key, result: setattr(self, "_changes", (key, result)))
         self.worker.complete.connect(self._job_complete)
         self.worker.complete.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
@@ -2532,6 +2596,12 @@ class MainWindow(QMainWindow):
             return
         if self._detected is not None:
             QTimer.singleShot(0, self, self._show_detected)
+        if self._setup_needed:
+            QTimer.singleShot(0, self, self._show_setup_needed)
+        if self._scanned:
+            QTimer.singleShot(0, self, self._show_install_review)
+        if self._changes is not None:
+            QTimer.singleShot(0, self, self._show_changes)
         job, self._job_after_startup_check = self._job_after_startup_check, None
         if job is not None:
             self._begin_job(job)
@@ -2541,6 +2611,31 @@ class MainWindow(QMainWindow):
             if self.thread is not None:
                 return
         self._refresh()
+
+    def _show_setup_needed(self):
+        """Say what a build needs installed and the commands that install it, rather than only in Activity."""
+        needed, self._setup_needed = dict(self._setup_needed), []
+        if not needed:
+            return
+        names = ", ".join(needed)
+        messages = list(dict.fromkeys(needed.values()))
+        box = QMessageBox(QMessageBox.Icon.Information, "Something to install first",
+                          f"{names} {'needs' if len(needed) == 1 else 'need'} something installed first.", parent=self)
+        box.setInformativeText("\n\n".join(messages))
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        commands = [line.strip() for message in messages for line in message.splitlines() if line.startswith("  ")]
+        copy = box.addButton("Copy commands", QMessageBox.ButtonRole.ActionRole) if commands else None
+        box.addButton(QMessageBox.StandardButton.Close)
+
+        def clicked(button):
+            if button is copy:
+                QApplication.clipboard().setText("\n".join(commands))
+                self._set_summary("Install commands copied")
+
+        box.buttonClicked.connect(clicked)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.setup_box = box
+        box.open()
 
     def _set_summary(self, text: str):
         self.summary.setText(text)

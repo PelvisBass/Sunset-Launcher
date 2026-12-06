@@ -110,7 +110,7 @@ class ProtonLinuxTests(unittest.TestCase):
         prefix = self.root / "Prepared Wine prefix"
         (prefix / "drive_c").mkdir(parents=True)
         (prefix / "system.reg").touch()
-        exe = self.root / "xcl.exe"
+        exe = self.root / "layer.exe"
         override = "d3d12,d3d12core,dxgi,d3d11,d3d10core=n,b"
 
         with patch.dict(os.environ, {"WINEDLLOVERRIDES": "winemenubuilder.exe=d"}):

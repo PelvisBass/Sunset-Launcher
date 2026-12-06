@@ -21,6 +21,7 @@ from pathlib import Path
 from threading import Event, Lock, Timer
 
 from . import downloads, saves
+from .packages import describe_missing
 from .catalog import Project, Recipe, all_projects, launch_settings
 from .proton import ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch
 from .shader_cache import cache_files, configure_gpu_cache, configure_shader_cache, remove_cache_file
@@ -99,6 +100,26 @@ def parse_warmup_progress(line: str) -> WarmupProgress | None:
 class UpdateCheck:
     revision: str
     status: str
+
+
+@dataclass(frozen=True)
+class Changes:
+    """What an update would bring: upstream's commits since the build, the files they change, and their diff."""
+
+    current: str
+    latest: str
+    commits: tuple[str, ...]
+    files: tuple[str, ...]
+    diff: str
+    # More commits than are listed.
+    more: int = 0
+    # The diff was longer than DIFF_LIMIT, so only its start was read for warning signs.
+    truncated: bool = False
+
+
+# The most of a diff read for warning signs: past it, the rest goes unread (the files list still shows it all).
+DIFF_LIMIT = 8 * 1024 * 1024
+COMMITS_SHOWN = 200
 
 
 def host_environment(env: dict[str, str] | None = None) -> dict[str, str]:
@@ -214,7 +235,7 @@ def expand_command(command: Sequence[str], values: dict[str, str], options: Sequ
         return result
     except KeyError as error:
         if error.args == ("python",):
-            raise SetupRequired("Install system Python 3.10 or newer with venv support for this project.") from error
+            raise SetupRequired("Python 3.10 or newer with venv support is needed for this project. " + describe_missing(["python3"])) from error
         raise
 
 
@@ -640,7 +661,7 @@ class Library:
             raise OperationError("The project's Git checkout could not be found.")
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"}
         if not shutil.which("git", path=host_environment(env).get("PATH")):
-            raise SetupRequired("Install Git to check for updates.")
+            raise SetupRequired("Git is needed to check for updates. " + describe_missing(["git"]))
 
         def git(*args: str, timeout: float | None = None) -> str:
             return runner.run(("git", *args), source, env=env, capture=True, timeout=timeout)
@@ -801,11 +822,11 @@ class Library:
                 missing.append(tools["msvc"].name)
             if missing:
                 raise SetupRequired(
-                    f"Missing build tools: {', '.join(dict.fromkeys(missing))}. "
-                    "Choose Install missing tools under Build tools on the Install page."
+                    describe_missing(missing)
+                    + "\nOr choose Install missing tools under Build tools on the Install page."
                 )
         if missing:
-            raise SetupRequired(f"Missing build prerequisites: {', '.join(missing)}. Open Build setup for instructions.")
+            raise SetupRequired(describe_missing(missing))
 
     @staticmethod
     def bundle_root(project: Project, folder: Path) -> Path | None:
@@ -837,7 +858,7 @@ class Library:
             )
         env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
         if not shutil.which("git", path=host_environment(env).get("PATH")):
-            raise SetupRequired(f"Install Git to import {project.name}.")
+            raise SetupRequired(f"Git is needed to import {project.name}. " + describe_missing(["git"]))
         source = self.source(project)
         if source.exists() and not (source / ".git").exists():
             raise OperationError(f"The source folder is not a Git checkout: {source}")
@@ -975,12 +996,80 @@ class Library:
             runner.check_cancelled()
             staged.rename(source)
 
+    def prepare_source(self, project: Project, runner: Runner, bundle_folder: Path | None = None) -> str:
+        """Put a catalog layer's source in place to be read before it builds: clone it, or import its zip. A checkout
+        that is already there is read as it is (its build brings it up to date). Nothing of it runs. Returns the
+        commit."""
+        env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
+        if not shutil.which("git", path=host_environment(env).get("PATH")):
+            raise SetupRequired(f"Git is needed to install {project.name}. " + describe_missing(["git"]))
+        source = self.source(project)
+        if project.bundle:
+            if bundle_folder is not None:
+                self.import_bundle(project, bundle_folder, runner)
+            elif not (source / ".git").exists():
+                raise SetupRequired(f"Choose Install and select the folder the {project.bundle_name} zip was extracted to.")
+        elif not source.exists():
+            if project.upstream_unavailable:
+                raise OperationError(project.upstream_unavailable)
+            self._clone(project, env, runner)
+        elif not (source / ".git").exists():
+            raise OperationError(f"The source folder is not a Git checkout: {source}")
+        return runner.run(("git", "rev-parse", "HEAD"), source, env=env, capture=True).strip()
+
+    def upstream_changes(self, project: Project, runner: Runner) -> Changes:
+        """Fetch upstream and list what an update would bring since the build. The checkout itself stays as it is."""
+        if project.bundle:
+            raise OperationError(f"{project.name} comes as a zip, so it has no upstream history to show.")
+        if project.upstream_unavailable:
+            raise OperationError(project.upstream_unavailable)
+        source = self.source(project)
+        if not (source / ".git").exists():
+            raise OperationError(f"Install {project.name} first.")
+        env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
+        if not shutil.which("git", path=host_environment(env).get("PATH")):
+            raise SetupRequired("Git is needed to see upstream changes. " + describe_missing(["git"]))
+
+        def git(*args: str, capture: bool = True) -> str:
+            return runner.run(("git", *args), source, env=env, capture=capture)
+
+        origin = self._origin(git)
+        if not origin:
+            raise OperationError(f"{project.name} was imported from a zip: its next update moves it to "
+                                 f"{project.repository}, whose history is new to it.")
+        self._check_origin(project, origin, git, runner)
+        runner.output("Fetching upstream changes (the checkout is left as it is)…\n")
+        git("fetch", capture=False)
+        latest = ""
+        for upstream in ("@{upstream}", "refs/remotes/origin/HEAD"):
+            try:
+                latest = git("rev-parse", "--verify", "--quiet", f"{upstream}^{{commit}}").strip()
+                break
+            except Cancelled:
+                raise
+            except OperationError:
+                continue
+        if not latest:
+            raise OperationError("The checkout does not track a branch on origin.")
+        current = self.revision(project) or git("rev-parse", "HEAD").strip()
+        span = f"{current}..{latest}"
+        try:
+            total = int(git("rev-list", "--count", span).strip() or 0)
+        except ValueError:
+            total = 0
+        commits = tuple(git("log", f"--max-count={COMMITS_SHOWN}", "--date=short",
+                            "--format=%h  %ad  %an: %s", span).splitlines())
+        files = tuple(git("diff", "--stat=160,120", "--stat-count=400", current, latest).splitlines())
+        diff = git("diff", "--no-color", "--unified=0", "--no-ext-diff", current, latest) if commits else ""
+        return Changes(current, latest, commits, files, diff[:DIFF_LIMIT], max(0, total - len(commits)),
+                       len(diff) > DIFF_LIMIT)
+
     def fetch_source(self, project: Project, runner: Runner) -> str:
         """Clone a custom layer's repository, or bring its checkout up to date, so it can be read before it builds.
         Nothing of the repository's runs. Returns the commit."""
         env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
         if not shutil.which("git", path=host_environment(env).get("PATH")):
-            raise SetupRequired("Install Git to add a layer from its repository.")
+            raise SetupRequired("Git is needed to add a layer from its repository. " + describe_missing(["git"]))
         source = self.source(project)
 
         def git(*args: str, capture: bool = False) -> str:

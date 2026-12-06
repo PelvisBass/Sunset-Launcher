@@ -33,7 +33,7 @@ class Recipe:
     companion_outputs: tuple[str, ...] = ()
     # Folders named to the layer by a variable: under the layer's runtime folder, or "{repo}/..." in its source.
     launch_paths: tuple[tuple[str, str], ...] = ()
-    # "xcl", "tuxbox", or a VIctory-style program's name (victory, darner, ...), whose <NAME>_CACHE_DIR it sets.
+    # A VIctory-style program's name (victory, darner, larp, ...), whose <NAME>_CACHE_DIR it sets.
     shader_cache: str | None = None
     # Shown in the Launch options field. {options} in command marks where its arguments go.
     options_hint: str = ""
@@ -45,7 +45,7 @@ class Recipe:
     console_modes: tuple[str, ...] = ()
     console_env: str = ""
     console_env_values: tuple[tuple[str, str], ...] = ()
-    # Arguments a console mode adds before Launch options' own (TuxBox's `--graphics-profile series-s`).
+    # Arguments a console mode adds before Launch options' own.
     console_args: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Where the layer keeps its titles' data (`<title id>/saves`), for the Saves page, when its launch_paths have no
     # <PREFIX>DATA_DIR: a path under the project's runtime folder, or "{repo}/..." in its checkout.
@@ -117,83 +117,6 @@ class Project:
     custom: bool = False
 
 
-# XCL passes everything after the game path to the game. It reads its own settings from the environment.
-XCL_LAUNCH = ("{artifact}", "run", "{game}", "{options}")
-XCL_OPTIONS = "e.g. XCL_NETWORK=1 DXVK_HUD=fps · other arguments go to the game"
-XCL_WINDOWS_OPTIONS = "e.g. XCL_NETWORK=1 · other arguments go to the game"
-
-# `xcl shaders --precompile` fills the DXIL cache a run reads, and --pipelines the driver's pipeline cache.
-# XCL reads the console from the title's files unless XCL_DEVICE_TYPE overrides it.
-XCL_CONSOLE = dict(
-    console_modes=("auto", "series-x", "series-s"),
-    console_env="XCL_DEVICE_TYPE",
-    console_env_values=(("series-x", "anaconda"), ("series-s", "lockhart")),
-)
-XCL_WARMUP = dict(
-    warmup=("{artifact}", "shaders", "{game_dir}", "--precompile", "--pipelines"),
-    warmup_jobs_env=("XCL_DXC_THREADS",),
-    warmup_progress="total",
-)
-
-XCL_RECIPES = {
-    "linux": Recipe(
-        dependencies=("cargo",),
-        steps=(
-            Step(
-                (
-                    "cargo", "build", "--locked", "--release", "--workspace",
-                    "--target", "x86_64-pc-windows-gnu", "--target-dir", "target",
-                ),
-                "Cross-compile XCL for Windows",
-            ),
-        ),
-        artifact="target/x86_64-pc-windows-gnu/release/xcl.exe",
-        command=XCL_LAUNCH,
-        runtime="proton",
-        requirements=(
-            "Install Rust with rustup and add the target with "
-            "rustup target add x86_64-pc-windows-gnu.",
-            "Install the POSIX-thread MinGW-w64 x86-64 toolchain. If needed, set "
-            "CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER to x86_64-w64-mingw32-gcc-posix.",
-            "Place the same-release Microsoft DXC DLLs, dxcompiler.dll and dxil.dll, beside xcl.exe.",
-        ),
-        prepared_wine_env=(
-            ("WINEDLLOVERRIDES", "d3d12,d3d12core,dxgi,d3d11,d3d10core=n,b"),
-            ("VKD3D_CONFIG", "ignore_shared_fence"),
-            ("XCL_NETWORK", "0"),
-            ("WINEDEBUG", "-all"),
-        ),
-        options_hint=XCL_OPTIONS,
-        launch_note="Stock Proton can fail before rendering. Under Wine prefix, you can select a dedicated "
-        "prefix with DXVK and an XCL-compatible vkd3d-proton build.",
-        rust_target="x86_64-pc-windows-gnu",
-        shader_cache="xcl",
-        **XCL_WARMUP,
-        **XCL_CONSOLE,
-    ),
-    "windows": Recipe(
-        dependencies=("cargo",),
-        steps=(
-            Step(
-                ("cargo", "build", "--locked", "--release", "--workspace", "--target-dir", "target"),
-                "Build XCL for Windows",
-            ),
-        ),
-        artifact="target/release/xcl.exe",
-        command=XCL_LAUNCH,
-        runtime="native",
-        options_hint=XCL_WINDOWS_OPTIONS,
-        requirements=(
-            "Install Rust with the x64 MSVC toolchain, Visual Studio C++ Build Tools and the Windows SDK.",
-            "XCL requires a D3D12 GPU with mesh shaders and Shader Model 6.6, DXC and Windows Gaming Services.",
-        ),
-        shader_cache="xcl",
-        **XCL_WARMUP,
-        **XCL_CONSOLE,
-    ),
-}
-
-
 # Victory accepts its flags anywhere and passes arguments after -- to the title.
 VICTORY_LAUNCH = ("{artifact}", "run", "{game}", "--console", "{console_mode}", "--execute", "{options}")
 # Victory and its forks default to Series X.
@@ -207,7 +130,7 @@ VICTORY_WARMUP = dict(
     warmup_jobs_arg="--jobs",
     warmup_progress="file",
 )
-# Cool Fox and its successors translate every shader with `victory shaders` and report a running count.
+# The Victory forks translate every shader with `victory shaders` and report a running count.
 FORK_WARMUP = dict(
     warmup=("{artifact}", "shaders", "{game_dir}", "{options}"),
     warmup_jobs_arg="--jobs",
@@ -265,104 +188,12 @@ VICTORY_RECIPES = {
 }
 
 
-TUXBOX_STEPS = (
-    Step(("{python}", "-m", "venv", "{venv}"), "Set up the TuxBox Python environment"),
-    Step(
-        ("{venv_python}", "-m", "pip", "install", "--disable-pip-version-check", "-r", "requirements.txt"),
-        "Install TuxBox Python dependencies",
-    ),
-    Step(("{venv_python}", "build.py"), "Build TuxBox providers and the Lanes demo"),
-)
-# TuxBox passes everything after the game path to the game, so its options come first.
-TUXBOX_LAUNCH = ("{venv_python}", "tuxbox.py", "run", "{options}", "{game}")
-TUXBOX_OPTIONS = "e.g. --app-id <Id> --log-file <path>"
-
-TUXBOX_ARTIFACT = "build/lanes/lanes.exe"
-TUXBOX_PROVIDERS = (
-    "build/xmem-smoke/xmem.dll", "build/xmem-smoke/tuxbox_xhttp.dll",
-    "build/d3d12-smoke/d3d12_xs.dll", "build/xg-provider/xg_xs.dll",
-    "build/xapu/xapu.dll", "build/xapu/chad.dll", "build/acphal/AcpHal.dll",
-    "build/xcrdapi/xcrdapi.dll", "build/gameinput/GameInput.dll",
-    "build/xgameruntime/xgameruntime.dll", "build/bvh/XboxBvhBuilder.dll",
-    "build/dxc-utils/dxcompiler_xs.dll",
-    "build/lanes/xmem.dll", "build/lanes/tuxbox_xhttp.dll",
-    "build/lanes/d3d12_xs.dll", "build/lanes/GameInput.dll",
-)
-TUXBOX_RUST = "Install Rust 1.95 or newer and run rustup target add x86_64-pc-windows-msvc."
-TUXBOX_DXC = "Install Microsoft's dxc on PATH or set DXC to its executable."
-TUXBOX_STAGING = "Some titles need the built providers staged in a working copy before launching."
-TUXBOX_LAUNCH_GUIDE = "https://github.com/brcly/TuxBox/blob/main/examples/lanes/README.md#build-and-play"
-TUXBOX_RECIPES = {
-    "linux": Recipe(
-        dependencies=("cargo", "clang-cl", "lld-link"),
-        steps=TUXBOX_STEPS,
-        artifact=TUXBOX_ARTIFACT,
-        command=TUXBOX_LAUNCH,
-        runtime="managed",
-        requirements=(
-            TUXBOX_RUST,
-            "Install clang-cl, lld-link and Python's venv support. Run cargo install --locked cargo-xwin "
-            "and cargo xwin cache xwin --xwin-arch x86_64 once, or set XWIN_SDK_ROOT to an existing xwin tree.",
-            TUXBOX_DXC,
-            "For launch, install umu-run, Steam's Proton Experimental, a C compiler and Vulkan headers.",
-        ),
-        launch_note=f"TuxBox manages Proton on Linux. {TUXBOX_STAGING}",
-        options_hint=TUXBOX_OPTIONS,
-        launch_url=TUXBOX_LAUNCH_GUIDE,
-        # Its --graphics-profile: the packaged settings (a Series X), or Series S mode in a temporary prefix copy.
-        console_modes=VICTORY_CONSOLES,
-        console_args=(("series-x", ("--graphics-profile", "packaged")), ("series-s", ("--graphics-profile", "series-s"))),
-        rust_target="x86_64-pc-windows-msvc",
-        needs_dxc=True,
-        needs_xwin_sdk=True,
-        companion_outputs=TUXBOX_PROVIDERS,
-        shader_cache="tuxbox",
-        # TuxBox prepares shaders with its own per-title profiles and reports no counts.
-        warmup=("{venv_python}", "tuxbox.py", "run", "--prepare-only", "{game}"),
-    ),
-    # TuxBox targets Linux. Windows users can run the upstream project directly.
-}
-
-
 VICTORY_LAUNCH_PATHS = (("VICTORY_CACHE_DIR", "cache"), ("VICTORY_DATA_DIR", "data"))
 
 
-# The original codec-d/cool_fox repository is unavailable. This mirror has the same history.
-COOL_FOX_REPOSITORY = "https://github.com/DoubleGhosty/cool_fox"
-COOL_FOX_PREVIOUS = ("https://github.com/codec-d/cool_fox",)
-# Upstream's launchers, each a preset of renderer switches (they set what is not set yet; the cache and log folders
-# are the launcher's). Play-VIctory.cmd: pareto-residency for 8 GB and up, with NVIDIA's async submission paths off
-# (with THIN the head skin is not drawn, JOIN_PARTS repeats video frames), or its "fast" mode, which turns them on.
 def _env(text: str) -> tuple[tuple[str, str], ...]:
+    """Settings written as an upstream script sets them: NAME=value words."""
     return tuple(tuple(pair.split("=", 1)) for pair in text.split())
-
-
-COOL_FOX_STANDARD = _env(
-    "VICTORY_AMBIENT_AIR=1.5 VICTORY_TEXTURE_NO_WAIT=1 VICTORY_WIDE_BACK=1 VICTORY_CARD_REHASH_RUNS=1 "
-    "VICTORY_JOIN_COPIES=1 VICTORY_INDIRECT_WINDOW=1 VICTORY_RELAY_COPY=1 VICTORY_CARD_STEPS=2 VICTORY_INDIRECT_BATCH=2 "
-    "VICTORY_MAP_THREADS=1 VICTORY_CARD_AWAKE=1 VICTORY_SHOW_AFTER=1 VICTORY_AMBIENT=constant:0.8 VICTORY_TEXTURE_GUARD=0 "
-    "VICTORY_THIN=0 VICTORY_JOIN_PARTS=0 VICTORY_PORT_GUARD=1 VICTORY_PORT_JOURNAL=1 VICTORY_PORT_CONSTANTS=0 "
-    "VICTORY_PORT_CBV=0 VICTORY_LIBRARY_STORE_LATER=1 VICTORY_PIPELINE_WAIT_MS=0 VICTORY_UPLOAD_AHEAD=1 "
-    "VICTORY_LEVELS_ON_DEMAND=1 VICTORY_CARD_BUFFERS_MIN_KB=64 VICTORY_POKE=b99f876b74d4a77f@71b6330:1 VICTORY_LOG=warn"
-)
-COOL_FOX_RECIPES = {
-    host: replace(
-        recipe,
-        steps=(replace(recipe.steps[0], label="Build Cool Fox"),),
-        command=("{artifact}", "run", "{game}", "--console", "{console_mode}", "--execute", "{options}"),
-        launch_paths=VICTORY_LAUNCH_PATHS,
-        launch_env=COOL_FOX_STANDARD,
-        **FORK_WARMUP,
-        # Upstream starts Series X: on an 8 GB card Series S leaves out faces and skin.
-        console_modes=VICTORY_CONSOLES,
-        options_hint="e.g. VICTORY_PORT_CONSTANTS=1 · put -- before arguments for the game",
-        launch_note=(
-            "Uses the switches of upstream's Play-VIctory launcher."
-            + (" Proton launch is experimental." if host == "linux" else "")
-        ),
-    )
-    for host, recipe in VICTORY_RECIPES.items()
-}
 
 
 # Broadside-RT, called VIctory-NVIDIA-RT until its repository was renamed (same history).
@@ -514,56 +345,6 @@ TUFF_RECIPES = {
         ),
     )
     for host, recipe in VICTORY_NVIDIA_RECIPES.items()
-}
-
-
-FOXHOUND_REPOSITORY = "https://github.com/readmet3xt-lab/foxhound"
-# The Victory fork VIctory-NVIDIA and its forks come from, tuned for NVIDIA RTX. It has no `victory play`: its own
-# launcher (Foxhound.exe, launcher/Launcher.cs) sets these switches, the ones tested on an RTX 4070 SUPER, and starts
-# `victory run <exe> --console <profile> --execute`, at 1440p on Series X with DLSS balanced, full screen, as that
-# launcher starts. Launch options change the rest.
-FOXHOUND_LEAVE_OUT = "02384a60fda6f2d0,731a39171b568298"
-FOXHOUND_LAUNCH_ENV = (
-    ("VICTORY_THIN", "1"), ("VICTORY_JOIN_PARTS", "8"), ("VICTORY_RELAY", "2"), ("VICTORY_RELAY_COPY", "1"),
-    ("VICTORY_WIDE_BACK", "1"), ("VICTORY_CARD_REHASH_RUNS", "1"), ("VICTORY_JOIN_COPIES", "1"),
-    ("VICTORY_CARD_STEPS", "2"), ("VICTORY_CARD_AWAKE", "1"), ("VICTORY_CARD_BUFFERS_MIN_KB", "64"),
-    ("VICTORY_INDIRECT_WINDOW", "1"), ("VICTORY_INDIRECT_BATCH", "2"), ("VICTORY_UPLOAD_AHEAD", "1"),
-    ("VICTORY_SHOW_AFTER", "1"), ("VICTORY_MAP_THREADS", "1"), ("VICTORY_WC_NO_BACK", "1"),
-    ("VICTORY_WC_NO_BACK_MIN_KB", "1024"), ("VICTORY_SOFT_VIEWS", "copies"), ("VICTORY_TEXTURE_POOL", "1"),
-    ("VICTORY_RIPE_BLOCKS", "0"), ("VICTORY_TEXTURE_NO_WAIT", "1"), ("VICTORY_TEXTURE_CATCHUP", "0"),
-    ("VICTORY_TEXTURE_STAGE_MS", "16"), ("VICTORY_LEVELS_ON_DEMAND", "0"), ("VICTORY_PRELUDE_UPLOADS", "1"),
-    ("VICTORY_SHOW_NEW_LATER", "1"), ("VICTORY_POOL_SMALL", "0"), ("VICTORY_TABLED_REREAD", "1"),
-    ("VICTORY_QUEUE_HOST_TEXTURES", "0"), ("VICTORY_TEXSPK_PASS_MS", "8"), ("VICTORY_PASSES_HOT", "1"),
-    ("VICTORY_FAULT_UNLOCKED", "1"), ("VICTORY_STORE_BESIDE", "1"), ("VICTORY_GUARD_HOT", "50"),
-    ("VICTORY_HEAP_SYNC_FIRST", "1"), ("VICTORY_SYNC_IN_PLACE", "1"), ("VICTORY_SPANS_QUICK", "1"),
-    ("VICTORY_SYNC_FINE", "1"), ("VICTORY_HEAP_SYNC_AT_SUBMIT", "1"), ("VICTORY_HELPER_PRIORITY", "1"),
-    ("VICTORY_AMBIENT", "0.8"), ("VICTORY_AMBIENT_AIR", "1.5"), ("VICTORY_AMBIENT_SPECULAR", "1"),
-    ("VICTORY_EARLY_DEPTH", "1"), ("VICTORY_LEAVE_OUT", FOXHOUND_LEAVE_OUT), ("VICTORY_PIPELINE_BOOK", "1"),
-    # v0.8.2: the next submission prepared while one is sent, the write watch asked beside the first steps, card
-    # steps' slots on the sender.
-    ("VICTORY_SUBMIT_SPLIT", "1"), ("VICTORY_ASK_FIRST", "1"), ("VICTORY_OFF_LINE", "1"),
-    ("VICTORY_DLSS", "1"), ("VICTORY_DLSS_MODE", "balanced"), ("VICTORY_DISPLAY", "fullscreen"), ("VICTORY_LOG", "info"),
-)
-FOXHOUND_RECIPES = {
-    host: replace(
-        recipe,
-        steps=(replace(recipe.steps[0], label="Build foxhound"),),
-        command=("{artifact}", "run", "{game}", "--console", "{console_mode}", "--execute", "{options}"),
-        launch_paths=VICTORY_LAUNCH_PATHS,
-        **FORK_WARMUP,
-        launch_env=FOXHOUND_LAUNCH_ENV,
-        streamline=True,
-        console_modes=VICTORY_CONSOLES,
-        # 1440p output needs Series X: `victory run` refuses it on Series S.
-        console_env="VICTORY_NATIVE_1440P",
-        console_env_values=(("series-x", "1"),),
-        options_hint="Put -- before arguments for the game",
-        launch_note=(
-            "Uses the switches foxhound's own launcher sets, at 1440p on Series X. DLSS uses NVIDIA's files, which the launcher offers to download when it "
-            "builds." + (" Proton launch is experimental." if host == "linux" else "")
-        ),
-    )
-    for host, recipe in VICTORY_RECIPES.items()
 }
 
 
@@ -803,7 +584,6 @@ LARP_OPTIONS = "e.g. --card-budget 6000 LARP_DLSS_PRESET=K · larp's own options
 # pipelines in larp's cache rather than a second one of its own, DirectStorage gets more workers, staging and a
 # 64 GB store, the title aims for 60 fps, and the card's vendor picks NVAPI and the device to use (a laptop's NVIDIA
 # card over its integrated one) or RADV. Its DLSS, Reflex and frame generation defaults stay the F10 menu's.
-_CPUS = os.cpu_count() or 8
 LARP_LINUX = dict(
     runtime="proton",
     launch_note="Linux runs through Proton with the settings of larp's own Linux script. With LARP_PIPELINE_BLOBS=0 "
@@ -812,7 +592,7 @@ LARP_LINUX = dict(
     launch_env=(
         ("VKD3D_CONFIG", "pipeline_library_app_cache"),
         ("LARP_FRAME_RATE", "60"),
-        ("LARP_DSTORAGE_WORKERS", str(min(16, max(4, _CPUS * 2 // 3)))),
+        ("LARP_DSTORAGE_WORKERS", str(min(16, max(4, (_CPUS or 8) * 2 // 3)))),
         ("LARP_DSTORAGE_STAGING_MB", "128"),
         ("LARP_DSTORAGE_CACHE_GB", "64"),
     ),
@@ -888,51 +668,6 @@ LARP_PACKAGE_RECIPES = {
 }
 
 PROJECTS = (
-    Project(
-        key="xcl",
-        name="XCL",
-        description="Xbox Series compatibility layer with an RDNA2 shader recompiler.",
-        repository="https://github.com/xcl-dev/xcl",
-        setup_url="https://github.com/xcl-dev/xcl#readme",
-        recipes=XCL_RECIPES,
-        game_input="either",
-        accent="#f792b8",
-        upstream_unavailable="XCL's repository was taken down by a DMCA notice (December 2026). A build you have still launches; it cannot be installed or updated.",
-    ),
-    Project(
-        key="tuxbox",
-        name="TuxBox",
-        description="Xbox Series compatibility layer with its own game runner and shader preparation.",
-        repository="https://github.com/brcly/TuxBox",
-        setup_url="https://github.com/brcly/TuxBox/blob/main/examples/lanes/README.md#build-requirements",
-        recipes=TUXBOX_RECIPES,
-        game_input="either",
-        accent="#80d8c8",
-        upstream_unavailable="TuxBox's repository was taken down by a DMCA notice (December 2026). A build you have still launches; it cannot be installed or updated.",
-    ),
-    Project(
-        key="cool_fox",
-        name="Cool Fox",
-        description="Victory fork with graphics and memory residency tuning.",
-        repository=COOL_FOX_REPOSITORY,
-        setup_url=f"{COOL_FOX_REPOSITORY}#run-the-codec_d-windows-build",
-        recipes=COOL_FOX_RECIPES,
-        previous_repositories=COOL_FOX_PREVIOUS,
-        game_input="file",
-        accent="#fbc590",
-        upstream_unavailable="Cool Fox's mirror is gone too (December 2026). A build you have still launches; it cannot be installed or updated.",
-    ),
-    Project(
-        key="foxhound",
-        name="foxhound",
-        description="The Victory fork VIctory-NVIDIA comes from, tuned for NVIDIA RTX: DLSS, frame generation, native 1440p.",
-        repository=FOXHOUND_REPOSITORY,
-        setup_url=f"{FOXHOUND_REPOSITORY}#build-it-yourself-instead",
-        recipes=FOXHOUND_RECIPES,
-        game_input="file",
-        accent="#f4a259",
-        upstream_unavailable="foxhound's repository is gone (December 2026). A build you have still launches; it cannot be installed or updated.",
-    ),
     Project(
         key="nvidia",
         name="Darner",

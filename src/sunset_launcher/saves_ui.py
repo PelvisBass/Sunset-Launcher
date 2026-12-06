@@ -224,7 +224,7 @@ class SavesPage(QWidget):
                     self.tree.setCurrentItem(item)
         if not layers:
             self.empty.setText("No installed layer keeps saves the launcher knows of. The VIctory-based layers and "
-                               "CNF's larp do; XCL and TuxBox keep theirs where the launcher cannot see.")
+                               "CNF's larp do.")
         elif not self.tree.topLevelItemCount():
             self.empty.setText("No saves yet. A layer makes its save the first time you play a title with it; "
                                "Import… puts one in from a zip.")

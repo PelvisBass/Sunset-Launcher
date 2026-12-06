@@ -199,7 +199,7 @@ class LayerFileTests(unittest.TestCase):
 
     @patch.object(sys, "platform", "linux")
     def test_proton_layers_load_microsofts_compiler_beside_the_artifact(self):
-        project = self.project("cool_fox")
+        project = self.project("whiplash_amd")
         recipe = project.recipes["linux"]
         self.fetched(downloads.D3DCOMPILER)
         beside = self.library._artifact(project, recipe).parent
@@ -207,11 +207,11 @@ class LayerFileTests(unittest.TestCase):
         env = self.library._layer_files(project, recipe, self.runner, {"WINEDLLOVERRIDES": "dxgi=n,b"})
         self.assertEqual(env["WINEDLLOVERRIDES"], "dxgi=n,b;d3dcompiler_47=n,b")
         self.assertTrue((beside / "d3dcompiler_47.dll").is_file())
-        self.assertNotIn("VICTORY_STREAMLINE_DIR", env)  # Cool Fox has no DLSS files to name
+        self.assertNotIn("VICTORY_STREAMLINE_DIR", env)  # Whiplash AMD has no DLSS files to name
 
     @patch.object(sys, "platform", "linux")
     def test_a_missing_compiler_is_fetched_once_and_a_failure_only_warns(self):
-        project = self.project("cool_fox")
+        project = self.project("whiplash_amd")
         recipe = project.recipes["linux"]
         self.library._artifact(project, recipe).parent.mkdir(parents=True)
         with patch.object(downloads, "fetch", side_effect=OSError("offline")) as fetch:
@@ -224,7 +224,7 @@ class LayerFileTests(unittest.TestCase):
 
     @patch.object(sys, "platform", "win32")
     def test_windows_uses_its_own_compiler(self):
-        project = self.project("cool_fox")
+        project = self.project("whiplash_amd")
         with patch.object(downloads, "fetch") as fetch:
             env = self.library._layer_files(project, project.recipes["windows"], self.runner, {})
         fetch.assert_not_called()
@@ -248,13 +248,13 @@ class LayerFileTests(unittest.TestCase):
             env = self.library._layer_files(project, replace(project.recipes["linux"], native_d3dcompiler=False),
                                             self.runner, {})
         self.assertEqual(env["VICTORY_STREAMLINE_DIR"], proton_game_path(folder))
-        self.assertFalse(self.library.needs_dlss_files(self.project("cool_fox")))
+        self.assertFalse(self.library.needs_dlss_files(self.project("whiplash_amd")))
 
     def test_amd_files_are_named_once_fetched(self):
         project = self.project("razda4a")
         with patch.object(sys, "platform", "linux"):
             self.assertTrue(self.library.needs_amd_files(project))
-            self.assertFalse(self.library.needs_amd_files(self.project("cool_fox")))
+            self.assertFalse(self.library.needs_amd_files(self.project("whiplash_amd")))
             recipe = replace(project.recipes["linux"], native_d3dcompiler=False)
             self.assertNotIn("VICTORY_FIDELITYFX_DIR", self.library._layer_files(project, recipe, self.runner, {}))
             folder = self.fetched(downloads.FIDELITYFX)
@@ -283,7 +283,7 @@ class LayerFileTests(unittest.TestCase):
     def test_launch_joins_the_users_overrides_after_the_launchers(self):
         from sunset_launcher.proton import ProtonInstall
 
-        project = self.project("cool_fox")
+        project = self.project("whiplash_amd")
         recipe = project.recipes["linux"]
         self.fetched(downloads.D3DCOMPILER)
         game = Path(self.library.data) / "Game.exe"

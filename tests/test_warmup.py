@@ -11,7 +11,8 @@ from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication
 
 from sunset_launcher.__main__ import apply_theme
-from sunset_launcher.backend import Library, OperationError, WarmupProgress, recipe_for
+from sunset_launcher.backend import Changes, Library, OperationError, WarmupProgress, recipe_for
+from sunset_launcher.custom import Finding
 from sunset_launcher.catalog import PROJECTS
 from sunset_launcher.sysinfo import process_tree_memory
 from sunset_launcher.ui import INSTALL_PAGE, LIBRARY_PAGE, WARMUP_PAGE, MainWindow
@@ -203,6 +204,10 @@ class SuspendCountTests(unittest.TestCase):
 # The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
 @patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
 @patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
+# Installing clones and scans the source first; these tests skip the clone and accept the review.
+@patch.object(Library, "prepare_source", lambda library, project, runner, bundle_folder=None: "a" * 40)
+@patch("sunset_launcher.custom.review", lambda source: [])
+@patch.object(MainWindow, "_confirm_install", lambda self, entries: True)
 class PageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -234,7 +239,7 @@ class PageTests(unittest.TestCase):
         self.app.processEvents()
         return window
 
-    @patch.object(sys, "platform", "linux")  # The full catalog, including Linux-only TuxBox
+    @patch.object(sys, "platform", "linux")  # The full catalog, including the Linux-only xmem layers
     def test_install_moves_a_built_layer_into_the_library(self):
         project = next(item for item in PROJECTS if item.key == "razda4a")
         installed: dict[str, str] = {}
@@ -273,21 +278,82 @@ class PageTests(unittest.TestCase):
             self.assertEqual(window.nav.button(LIBRARY_PAGE).badge.text(), "1")
             self.assertEqual(window.nav.button(INSTALL_PAGE).badge.text(), str(len(available) - 1))
 
+    @patch.object(sys, "platform", "linux")
+    def test_a_declined_source_review_builds_nothing(self):
+        project = next(item for item in PROJECTS if item.key == "razda4a")
+        reviewed = []
+
+        def confirm(window, entries):
+            reviewed.extend(entries)
+            return False
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(MainWindow, "_confirm_install", confirm),
+            patch("sunset_launcher.custom.review", lambda source: [Finding("warning", "New code runs at login")]),
+            patch.object(Library, "build") as build,
+        ):
+            window = self.window(directory)
+            window._show_page(INSTALL_PAGE)
+            window.install_cards[project.key].install.click()
+            self.wait_for(lambda: window.thread is None and reviewed)
+            self.app.processEvents()
+            self.assertEqual([(item.key, revision) for item, revision, _ in reviewed], [(project.key, "a" * 40)])
+            self.assertEqual(reviewed[0][2][0].level, "warning")
+            build.assert_not_called()
+            self.assertIn("cancelled", window.summary.text())
+            self.assertFalse(window.install_cards[project.key].isHidden())
+
+    def test_see_changes_updates_only_once_its_window_is_accepted(self):
+        project = next(item for item in PROJECTS if item.key == "tuff")
+        changes = Changes("a" * 40, "c" * 40, ("ccccccc  2026-12-01  Dev: Faster shaders",), ("src/a.rs | 2 +-",),
+                          "+++ b/src/a.rs\n+fn faster() {}\n")
+        answers = [False, True]
+        shown = []
+
+        def confirm(window, item, result, findings):
+            shown.append((item.key, result, findings))
+            return answers.pop(0)
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(Library, "revision", lambda library, item: "a" * 40 if item.key == project.key else None),
+            patch.object(Library, "upstream_changes", lambda library, item, runner: changes),
+            patch.object(MainWindow, "_confirm_update", confirm),
+            patch.object(Library, "build", return_value="c" * 40) as build,
+            patch.object(Library, "fetch_layer_files"),
+        ):
+            window = self.window(directory)
+            (window.library.source(project) / ".git").mkdir(parents=True)
+            window._select(project)
+            window._refresh_actions()
+            self.assertTrue(window.see_changes.isEnabled())
+            window.see_changes.click()
+            self.wait_for(lambda: window.thread is None and shown)
+            self.app.processEvents()
+            self.assertEqual(shown[0], (project.key, changes, []))
+            build.assert_not_called()
+
+            window.see_changes.click()
+            self.wait_for(lambda: window.thread is None and build.called)
+            self.assertEqual(build.call_args.args[:2], (project, True))
+
     def test_warm_up_shows_progress_and_remembers_the_warmed_build(self):
-        project = next(item for item in PROJECTS if item.key == "xcl")
+        project = next(item for item in PROJECTS if item.key == "tuff")
         if recipe_for(project) is None:
             self.skipTest("The fixture requires a supported build platform")
         calls = []
 
         def warm_up(library, item, raw_game, proton, runner, **settings):
             calls.append((item.key, raw_game, settings["jobs"]))
-            for line in ("precompiling 1000 shaders into cache", "  250/1000 (5 s)", "  1000/1000 (9 s)"):
+            for line in ("1000 pipelines known, 0 made before (ab12), 0 bad; 1000 to make, 8 processes",
+                         "250 of 1000, 5 s", "1000 of 1000, 9 s"):
                 runner.output(line + "\n")
             return "c" * 40
 
         with (
             TemporaryDirectory() as directory,
-            patch.object(Library, "revision", lambda library, item: "c" * 40 if item.key == "xcl" else None),
+            patch.object(Library, "revision", lambda library, item: "c" * 40 if item.key == "tuff" else None),
             patch.object(Library, "warm_up", warm_up),
             patch.object(sys, "platform", "win32"),  # A native runtime needs no Proton selection.
         ):
@@ -310,7 +376,7 @@ class PageTests(unittest.TestCase):
             window.warm_button.click()
             self.wait_for(lambda: window.thread is None and calls)
             self.app.processEvents()
-            self.assertEqual(calls, [("xcl", str(game), 4)])
+            self.assertEqual(calls, [("tuff", str(game), 4)])
             self.assertEqual(window.warm_title.text(), "Warm-up finished")
             self.assertEqual(window.warm_percent.text(), "100%")
             self.assertEqual(window.warm_stats["done"].text(), "1,000 / 1,000")
@@ -326,7 +392,7 @@ class PageTests(unittest.TestCase):
             window = self.window(directory)
             runner = Mock(pause=Mock(return_value=True), resume=Mock(return_value=True))
             window.worker = SimpleNamespace(runner=runner)
-            window.warm_key = "xcl"
+            window.warm_key = "tuff"
             window.warm_tracker.reset()
             window._refresh_actions()  # As a job's start does
             window._update_warm_card()
@@ -374,7 +440,7 @@ class PageTests(unittest.TestCase):
             self.assertTrue(window._needs_warmup(project, str(game)))
 
     def test_launch_warms_up_first_only_after_a_change(self):
-        project = next(item for item in PROJECTS if item.key == "xcl")
+        project = next(item for item in PROJECTS if item.key == "tuff")
         events = []
         revision = {"value": "d" * 40}
 
@@ -387,7 +453,7 @@ class PageTests(unittest.TestCase):
 
         with (
             TemporaryDirectory() as directory,
-            patch.object(Library, "revision", lambda library, item: revision["value"] if item.key == "xcl" else None),
+            patch.object(Library, "revision", lambda library, item: revision["value"] if item.key == "tuff" else None),
             patch.object(Library, "warm_up", warm_up),
             patch.object(Library, "launch", launch),
             patch.object(Library, "shader_usage", return_value=0),

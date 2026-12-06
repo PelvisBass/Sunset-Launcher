@@ -168,7 +168,6 @@ class SharingTests(unittest.TestCase):
         self.assertEqual(self.library.save_data(by_key["nvidia"]), self.library.project_dir(by_key["nvidia"]) / "runtime" / "data")
         if recipe_for(by_key["xmem_nvidia"]) is not None:  # Linux only
             self.assertEqual(self.library.save_data(by_key["xmem_nvidia"]), self.library.source(by_key["xmem_nvidia"]) / "local" / "data")
-        self.assertIsNone(self.library.save_data(by_key["xcl"]))
         self.assertIsNone(self.library.save_data(dataclass_replace(by_key["nvidia"], recipes={})))
 
     def test_a_shared_save_follows_the_layer_played_last_and_a_blank_profile_never_wins(self):

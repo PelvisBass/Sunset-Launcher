@@ -13,7 +13,7 @@ from sunset_launcher.backend import Library, OperationError, UpdateCheck, recipe
 
 from sunset_launcher.ui import MainWindow, available_projects
 
-# A layer this host can build whose upstream is still there (XCL, first in the catalog, was taken down).
+# A layer this host can build whose upstream is still there.
 SAMPLE = next(project for project in available_projects() if not project.upstream_unavailable)
 
 

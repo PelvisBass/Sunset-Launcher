@@ -22,7 +22,7 @@ class DesktopTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication(["sunset-launcher-tests", "-platform", "offscreen"])
         apply_theme(cls.app)
 
-    @patch.object(sys, "platform", "linux")  # The full catalog, including Linux-only TuxBox
+    @patch.object(sys, "platform", "linux")  # The full catalog, including the Linux-only xmem layers
     @patch.object(Library, "revision", lambda self, project: "a" * 40)  # Every layer installed
     def test_project_selection_and_installed_artwork(self):
         with TemporaryDirectory() as directory:
@@ -34,20 +34,20 @@ class DesktopTests(unittest.TestCase):
                     window.show()
                     self.app.processEvents()
                     self.assertFalse(window.findChild(Hero).art.isNull())
-                    self.assertEqual(window.selected.key, "xcl")
+                    self.assertEqual(window.selected.key, "nvidia")
                     self.assertEqual(window.runtime_box.isVisible(), sys.platform.startswith("linux"))
                     if sys.platform.startswith("linux"):
                         window.proton.setCurrentIndex(1)
                     game_path = str(data / "My Game.exe")
                     window.game.setText(game_path)
 
-                    window.rows["tuxbox"].click()
-                    self.assertEqual(window.selected.key, "tuxbox")
+                    window.rows["xmem"].click()
+                    self.assertEqual(window.selected.key, "xmem")
                     self.assertTrue(window.runtime_box.isHidden())
                     self.assertEqual(window.game.text(), game_path)
                     game_path = str(data / "Other Game.exe")
                     window.game.setText(game_path)
-                    window.rows["xcl"].click()
+                    window.rows["nvidia"].click()
                     self.assertEqual(window.game.text(), game_path)
                     if sys.platform.startswith("linux"):
                         self.assertEqual(window.proton.currentData(), test_proton)
@@ -60,9 +60,9 @@ class DesktopTests(unittest.TestCase):
             try:
                 window.show()
                 self.app.processEvents()
-                self.assertNotIn("tuxbox", window.rows)
+                self.assertNotIn("xmem", window.rows)
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["xcl", "cool_fox", "foxhound", "nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
+                                 ["nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
                 for key, row in window.rows.items():
                     row.click()
                     self.assertTrue(window.runtime_box.isHidden(), key)
@@ -104,7 +104,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 window.show()
-                window.rows["cool_fox"].click()
+                window.rows["whiplash_amd"].click()
                 # Game settings are the layer's own: only the console and Launch options are here.
                 self.assertFalse(hasattr(window, "choices_section"))
                 self.assertFalse(window.console_mode_box.isHidden())
@@ -123,7 +123,7 @@ class DesktopTests(unittest.TestCase):
             # Saved for next time.
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
-                window.rows["cool_fox"].click()
+                window.rows["whiplash_amd"].click()
                 self.assertEqual(window.console_mode.currentData(), "series-s")
                 # The Darner family's console is its F1 menu's.
                 window.rows["nvidia_rt"].click()
@@ -165,8 +165,6 @@ class DesktopTests(unittest.TestCase):
                 copied = window.library.save_data(larp) / title / slot
                 self.assertEqual(copied.read_text(encoding="utf-8"), "level 7")
                 self.assertEqual(page.tree.topLevelItemCount(), 2)
-                # XCL keeps its saves where the launcher cannot see: it is not offered.
-                self.assertNotIn("xcl", [project.key for project, _ in page.layers()])
             finally:
                 window.close()
 
@@ -214,43 +212,43 @@ class DesktopTests(unittest.TestCase):
             finally:
                 window.close()
 
-    @patch.object(sys, "platform", "linux")  # The full catalog, including Linux-only TuxBox
+    @patch.object(sys, "platform", "linux")  # The full catalog, including the Linux-only xmem layers
     def test_launch_options_are_saved_per_project(self):
         with TemporaryDirectory() as directory:
             data = Path(directory)
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
-                window.rows["xcl"].click()
-                self.assertIn("XCL_NETWORK", window.launch_options.placeholderText())
-                window.launch_options.setText("XCL_NETWORK=1")
-                window.rows["tuxbox"].click()
+                window.rows["nvidia"].click()
+                self.assertIn("DARNER_X", window.launch_options.placeholderText())
+                window.launch_options.setText("DARNER_LOG=warn")
+                window.rows["xmem"].click()
                 self.assertEqual(window.launch_options.text(), "")
-                self.assertIn("--app-id", window.launch_options.placeholderText())
+                self.assertEqual(window.launch_options.placeholderText(), recipe_for(window.selected).options_hint)
                 window.launch_options.setText("--offline")
-                window.rows["xcl"].click()
-                self.assertEqual(window.launch_options.text(), "XCL_NETWORK=1")
+                window.rows["nvidia"].click()
+                self.assertEqual(window.launch_options.text(), "DARNER_LOG=warn")
             finally:
                 window.close()
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
-                window.rows["tuxbox"].click()
+                window.rows["xmem"].click()
                 self.assertEqual(window.launch_options.text(), "--offline")
             finally:
                 window.close()
 
-    def test_cool_fox_console_mode_is_saved_and_passed_to_the_launch_job(self):
+    def test_console_mode_is_saved_and_passed_to_the_launch_job(self):
         with TemporaryDirectory() as directory, patch.object(sys, "platform", "win32"):
             data = Path(directory)
             for saved_mode in ("series-x", "series-s"):
                 window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
                 try:
-                    # Whiplash AMD and Cool Fox default to Series X. RAZDA4A ENGINE defaults to Series S.
+                    # Whiplash AMD and CNF default to Series X. RAZDA4A ENGINE defaults to Series S.
                     window.rows["razda4a"].click()
                     self.assertEqual(window.console_mode.currentData(), "series-s")
                     window.rows["whiplash_amd"].click()
                     self.assertFalse(window.console_mode_box.isHidden())
                     self.assertEqual(window.console_mode.currentData(), "series-x")
-                    window.rows["cool_fox"].click()
+                    window.rows["cnf"].click()
                     self.assertFalse(window.console_mode_box.isHidden())
                     self.assertEqual(window.console_mode.currentData(), saved_mode)
                     series_s = window.console_mode.findData("series-s")
@@ -291,7 +289,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 window.show()
                 self.app.processEvents()
-                for key in ("cool_fox", "xcl", "razda4a"):
+                for key in ("whiplash_amd", "cnf", "razda4a"):
                     window.rows[key].click()
                     self.app.processEvents()
                     self.assertGreaterEqual(window.console_mode.height(), window.console_mode.sizeHint().height(), key)
@@ -304,15 +302,15 @@ class DesktopTests(unittest.TestCase):
             executable = data / "Game with spaces.exe"
             executable.touch()
             settings = QSettings(str(data / "preferences.ini"), QSettings.Format.IniFormat)
-            settings.setValue("project", "xcl")
-            settings.setValue("game/xcl", str(data))
-            settings.setValue("game/cool_fox", str(executable))
+            settings.setValue("project", "nvidia")
+            settings.setValue("game/nvidia", str(data))
+            settings.setValue("game/tuff", str(executable))
             settings.sync()
 
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual(window.game.text(), str(executable))
-                window.rows["cool_fox"].click()
+                window.rows["tuff"].click()
                 self.assertEqual(window.game.text(), str(executable))
             finally:
                 window.close()
@@ -327,7 +325,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual(window.game.text(), "")
-                self.assertEqual(window.settings.value("game/xcl"), str(data))
+                self.assertEqual(window.settings.value("game/nvidia"), str(data))
             finally:
                 window.close()
 
@@ -348,7 +346,7 @@ class DesktopTests(unittest.TestCase):
                     "sunset_launcher.ui.QFileDialog.getExistingDirectory", return_value=str(extracted / "Whiplash-AMD"),
                 ):
                     window._install(amd)
-                start.assert_called_once_with((amd, nvidia), "build", install_tools=False, bundle_folder=extracted / "Whiplash-AMD")
+                start.assert_called_once_with((amd, nvidia), "scan", install_tools=False, bundle_folder=extracted / "Whiplash-AMD")
                 with patch.object(window, "_start") as start, patch(
                     "sunset_launcher.ui.QFileDialog.getExistingDirectory", return_value=directory,
                 ), patch.object(QMessageBox, "warning") as warning:
@@ -358,28 +356,28 @@ class DesktopTests(unittest.TestCase):
             finally:
                 window.close()
 
-    @patch.object(sys, "platform", "linux")  # The full catalog, including Linux-only TuxBox
+    @patch.object(sys, "platform", "linux")  # The full catalog, including the Linux-only xmem layers
     @patch.object(Library, "revision", lambda self, project: "a" * 40)  # Every layer installed
     def test_project_order_persists_and_drives_update_all(self):
         with TemporaryDirectory() as directory:
             data = Path(directory)
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
-            window.settings.setValue("projectOrder", ["cool_fox", "retired", "cool_fox", "xcl"])
+            window.settings.setValue("projectOrder", ["tuff", "retired", "tuff", "nvidia"])
             window.close()
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["cool_fox", "xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
-                window.project_list.move_row(window.rows["xcl"], 0)
-                window.project_list.move_row(window.rows["cool_fox"], len(window.rows))
-                self.assertEqual(window.selected.key, "xcl")
+                                 ["tuff", "nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
+                window.project_list.move_row(window.rows["nvidia"], 0)
+                window.project_list.move_row(window.rows["tuff"], len(window.rows))
+                self.assertEqual(window.selected.key, "nvidia")
             finally:
                 window.close()
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["xcl", "tuxbox", "foxhound", "nvidia", "tuff", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd", "cool_fox"])
+                                 ["nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd", "tuff"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
                     # The Whiplash layers come from a zip: a newer one is imported with their own Update. Layers whose
@@ -395,7 +393,7 @@ class DesktopTests(unittest.TestCase):
 
         import sunset_launcher.ui as ui
 
-        gone = tuple(replace(project, upstream_unavailable="Gone from GitHub.") if project.key == "cool_fox" else project
+        gone = tuple(replace(project, upstream_unavailable="Gone from GitHub.") if project.key == "tuff" else project
                      for project in ui.PROJECTS)
         import sunset_launcher.catalog as catalog
 
@@ -403,10 +401,10 @@ class DesktopTests(unittest.TestCase):
                 patch.object(catalog, "PROJECTS", gone):
             window = MainWindow(Path(directory), scan_runtime=False, check_updates_on_startup=False)
             try:
-                with patch.object(window.library, "revision", side_effect=lambda project: "a" * 40 if project.key == "cool_fox" else None):
-                    window.rows["cool_fox"].click()
+                with patch.object(window.library, "revision", side_effect=lambda project: "a" * 40 if project.key == "tuff" else None):
+                    window.rows["tuff"].click()
                     window.game.setText(str(Path(directory) / "game.exe"))
-                    self.assertEqual(window.rows["cool_fox"].status.text(), "Upstream unavailable")
+                    self.assertEqual(window.rows["tuff"].status.text(), "Upstream unavailable")
                     self.assertFalse(window.repository.isEnabled())
                     self.assertFalse(window.update.isEnabled())
                     self.assertFalse(window.check_updates.isEnabled())
@@ -422,7 +420,7 @@ class DesktopTests(unittest.TestCase):
             proton = ProtonInstall("Test Proton", data / "proton")
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
-                window.rows["cool_fox"].click()
+                window.rows["tuff"].click()
                 project = window.selected
                 if recipe_for(project) is None:
                     self.skipTest("The fixture requires a supported launch platform")

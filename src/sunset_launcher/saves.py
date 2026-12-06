@@ -1,6 +1,6 @@
 """Game saves of the layers that keep them in a data folder of their own: list, back up, copy and share them.
 
-Every VIctory-based layer (the Darner family, Cool Fox, foxhound, RAZDA4A, Whiplash, xmem, CNF's larp) keeps a title's
+Every VIctory-based layer (the Darner family, RAZDA4A, Whiplash, xmem, CNF's larp) keeps a title's
 data in `<data>/<title id>`, in one layout. A save is that folder's `saves` (the title's save containers, under
 `saves/<user>/<scid>/<name>~<id>`) and `storage` (its persistent local storage), as Darner's own F1 save sharing
 defines it. The game's own settings (picture, controls, sound) are a save container too, `SettingsProfileSettings~<id>`:

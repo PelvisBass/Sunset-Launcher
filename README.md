@@ -40,16 +40,17 @@ Keep the extracted folder together, including `_internal`. The Windows build is 
 | Whiplash NVIDIA (from the official zip) | ✅ Proton (experimental) | ✅ Native, for NVIDIA GeForce cards |
 | Whiplash AMD (from the official zip) | ✅ Proton (experimental) | ✅ Native, for AMD Radeon RDNA 2 or newer |
 
-**No longer available upstream:** XCL and TuxBox (taken down by DMCA notices in December 2026), Cool Fox (its mirror is gone too) and foxhound. They stay listed so a build you already have still launches, but they can't be installed or updated.
-
 Any other layer can be added from its repository's address on the **Custom** tab (see below).
 
-Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer and choose the folder you extracted the zip to. Victory itself and the forks whose repositories were taken down (victory-fork, DexNom Runtime, Scarlett 3070) are no longer listed; their folders stay in the data folder until you remove them. Whether a particular title runs depends on the upstream project, the build and your hardware.
+Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer and choose the folder you extracted the zip to. Layers whose repositories were taken down (Victory itself, victory-fork, DexNom Runtime, Scarlett 3070, and in December 2026 XCL, TuxBox, Cool Fox and foxhound) are no longer listed; their folders stay in the data folder until you remove them. Whether a particular title runs depends on the upstream project, the build and your hardware.
 
 ## ✨ Features
 
 - **Install tab:** pick a layer and select **Install** to clone and build it. Your library lists only the layers you've installed.
-- **Custom tab (experimental):** paste a layer's Git address (GitHub, Codeberg, GitLab or any other host). The launcher clones it, works out how to build and launch it, and reads its console switch, its other command-line options and its launch scripts. You check and edit the recipe before anything builds.
+- **Source check before building:** installing a layer clones or imports its source and scans it the way the Custom tab does (what runs or downloads while it builds, programs that come built, common signs of malware) before anything runs. You see what it found and choose **Build** or **Cancel**; a warning has to be acknowledged first.
+- **See changes before updating:** **See changes** fetches upstream without touching your checkout and lists its new commits, the files they change and anything that stands out in the lines they add. **Update & build** from there, or close it.
+- **Missing tools, named:** when a build needs something you don't have, the launcher says what it is and the command that installs it on your system: `pacman`, `dnf`, `apt` or `zypper` by your Linux distribution, or `winget` on Windows. **Copy commands** puts them on the clipboard.
+- **Custom tab:** paste a layer's Git address (GitHub, Codeberg, GitLab or any other host). The launcher clones it, works out how to build and launch it, and reads its console switch, its other command-line options and its launch scripts. You check and edit the recipe before anything builds.
 - **Build tools on Windows:** the launcher checks for Git, Rust and the Visual Studio C++ Build Tools, and installs whichever are missing with winget when you install a layer.
 - **Settings stay in the layer:** game settings are each layer's own in-game menu (F1 on the VIctory forks, F10 on CNF). The launcher starts each layer with what its upstream launcher or script sets, and leaves the menu's saved settings alone.
 - **Run-time files fetched for you:** Microsoft's D3DCompiler for the Victory forks under Proton (so Series S draws), NVIDIA's DLSS files for the NVIDIA forks and CNF, and AMD's FidelityFX files for RAZDA4A ENGINE and CNF, after you agree. Only the needed files are taken from each vendor's archive or repository, and each is checked against a pinned SHA-256.
@@ -70,7 +71,7 @@ Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer a
 1. Open **Install** and select **Install** on a layer.
    - **Windows:** the **Build tools** card shows what's missing. The launcher offers to install it with winget and asks before it starts. Windows then asks for administrator permission. The C++ Build Tools (about 7 GB) are the largest and take a while.
    - **Linux:** install Git and the tools in the layer's **Requirements** (usually Rust plus a few extras) first.
-2. If something is still missing, the layer shows **Needs setup** and **Activity** lists what to install. Once it builds, it moves to **Library**.
+2. The launcher checks the source and shows what it found; select **Build**. If a tool is still missing, it tells you which and the command that installs it on your distribution, and the layer shows **Needs setup**. Once it builds, it moves to **Library**.
 3. Set **Shared game path**, pick a **Proton version** on Linux, and select **Launch**. Use **Warm-up** first to compile the game's shaders ahead of time.
 
 <img src="docs/images/saves.png" alt="Saves page listing one title's saves in Darner, Miranda and CNF, with Darner and Miranda sharing it" width="860">
@@ -93,18 +94,14 @@ Whiplash and CNF's prebuilt larp come as zips: select **Install** on the layer a
 **Other layers**
 
 - **CNF (larp):** CNF's VIctory fork for NVIDIA cards (AMD cards get FSR). **CNF (larp)** clones [its repository](https://github.com/gamingwithhomie/larp) and builds `larp` with Cargo; a checkout imported from the earlier `src.zip` moves to the repository on its next build. Its replacement shaders are compiled with DXC while it builds, so on Linux install it (Arch: `directx-shader-compiler`) or name it in `DXC`. It takes NVIDIA's DLSS and AMD's FSR files from the launcher's downloads. **CNF (larp, prebuilt)** imports `larp.zip` as its team built it, or one of their release zips (`larp-…-windows-nvidia-FULL.zip`, `larp-…-linux-proton-FULL.zip`): choose the folder you extracted it to, or the `Larp` folder inside; for a newer zip, select **Import newer zip & build**. Its `larp.exe` is unsigned and cannot be read, so prefer the source build where you can. Both run `larp run`, skip the intro video as larp's scripts do and save in their own data folder. Under Proton they start with what larp's own `linux/run.sh` sets: vkd3d-proton keeps its pipelines in larp's cache, DirectStorage gets more workers, 128 MB of staging and a 64 GB store, the title aims for 60 fps, and on NVIDIA cards NVAPI is on and the NVIDIA card is used over an integrated one (RADV on AMD cards). **Preset** lists them, and Launch options override any of them. With `LARP_PIPELINE_BLOBS=0`, add `VKD3D_CONFIG=` too, as run.sh does. Settings are the F10 menu's; larp's own options (such as `--card-budget 6000`) and `LARP_` switches go in **Launch options**. larp loads any `.dll` or `.asi` put in a `mods` folder beside it or in `%LOCALAPPDATA%\larp\mods` (`LARP_NO_MODS=1` turns that off).
-- **XCL** (no longer available upstream): its run-time switches (`XCL_` variables) go in **Launch options**. On Linux, stock Proton can fail before rendering: under **Wine prefix**, select a prefix prepared with DXVK and an XCL-compatible vkd3d-proton build, and place the matching x64 `dxcompiler.dll` and `dxil.dll` from a [DXC release](https://github.com/microsoft/DirectXShaderCompiler/releases) beside `xcl.exe`. **Console** also offers **Automatic**, which uses the game's own setting.
-- **foxhound** (no longer available upstream): the Victory fork VIctory-NVIDIA (now Darner) comes from. It has no `victory play`, so the launcher sets the switches its own `Foxhound.exe` sets and runs `victory run`. It starts with that app's defaults: DLSS Balanced, fullscreen and, on Series X, a native 1440p. Its F1 settings window belongs to `Foxhound.exe`, so change its other settings with `VICTORY_` entries in **Launch options**.
-- **Cool Fox** (no longer available upstream): starts with the settings of upstream's main launcher, `Play-VIctory.cmd` (8 GB and up).
 - **VIctory xmem for NVIDIA:** VIctory-xmem for NVIDIA RTX cards on Linux. A Vulkan layer of its own maps the NVIDIA driver's memory at the title's addresses, so title memory is not copied every frame. It needs NVIDIA's open kernel modules (driver 615 or 620.73), Resizable BAR and a card with 12 GB or more; `run.sh doctor` in its build folder checks the machine. The build runs its `setup.sh` with `ACCEPT_MS_LICENSE=1`, as setup.sh asks for Microsoft's license for the Windows SDK and MSVC (fetched through xwin) and cannot ask without a terminal. It builds vkd3d-proton, the layer, a wineserver and VIctory, all inside the build folder; the layer is only named in `run.sh`'s environment and is never installed for other programs. It starts at 2560×1440; run.sh's and the layer's switches go in **Launch options** (`VICTORY_` entries are passed to run.sh as it expects). AMD's FSR 4 path is left out, as it needs AMD's driver files. The first launch prepares every pipeline, which takes hours on NVIDIA.
 - **RAZDA4A ENGINE** (formerly RAZDA4A XEN): a Victory fork for AMD Radeon RDNA 2 or newer, tuned for 6-core CPUs and 16 GB of RAM. Its `main` branch is a prebuilt package; the launcher builds its `dev` branch's source instead. It starts with its launcher's Main profile. Its PC FSR upscaling and frame generation need AMD's FidelityFX SDK 2.4.0 DLLs, which the launcher offers to download from AMD's GitHub when it builds (3 signed files, about 83 MB, each checked against a pinned SHA-256): the same files RAZDA4A ships. Without them, add `VICTORY_FSR_PC=0` to **Launch options**. It starts as a Series S, as its launchers do. On Windows 10 it needs Microsoft's newer Direct3D 12 runtime in a `D3D12` folder beside `victory.exe`.
 - **VIctory-xmem:** VIctory for AMD cards on Linux, with a patched RADV that maps the title's memory straight into the GPU. The build runs its `setup.sh`, which fetches and builds Mesa, vkd3d-proton, a wineserver for the Wine it uses (a Steam Proton it finds, else the system Wine) and VIctory, then `setup.sh fsr4` for FSR 4 (skipped with a note without a Steam Proton). It needs the tools its build names (LLVM's clang-cl, lld-link and llvm-lib, MinGW-w64 with widl, ninja, glslangValidator, make, flex, bison), `systemd-run --user` and unprivileged user namespaces. The launcher runs its `run.sh` with the game's dump folder and passes settings after the mode as `NAME=value`. The first launch prepares every pipeline before the game opens (several minutes, about 6 GiB). Its prefix, caches, saves and logs stay in its build folder's `local/`.
-- **TuxBox** (no longer available upstream): selects its own Proton through umu; **Console** picks its graphics profile and its other `run` switches go in **Launch options**. Some titles need its built providers staged first. See the [Lanes example](https://github.com/brcly/TuxBox/blob/main/examples/lanes/README.md#build-and-play).
 - **Microsoft's D3DCompiler on Linux:** Wine's own shader compiler can't build some of the title's shaders, which shows in Series S mode. For the Victory forks, the launcher fetches Microsoft's redistributable `d3dcompiler_47.dll` (about 5 MB, from the Windows SDK package on NuGet), puts it beside `victory.exe` and adds `d3dcompiler_47=n,b` to `WINEDLLOVERRIDES`. A copy you already put there is left alone, and your own `WINEDLLOVERRIDES` entries are added after the launcher's.
 
 **Custom layers**
 
-Custom layers are experimental: detection is a best guess, so check each recipe before building. Layers on the **Install** tab are set up and tested by hand.
+Detection is a best guess, so check each recipe before building. Layers on the **Install** tab are set up and tested by hand.
 
 - **Look up** clones the repository into the data folder and reads it without running anything. It recognises Cargo, CMake, Meson, Make, .NET, Python launchers, build scripts and programs that come built.
 - **Rust layers:** the launcher reads the program's command line (clap, or a hand-parsed one), picks the command that starts a title (`play`, `run` and the like) and lists its other switches as hints for Launch options. It also detects the console choice (a `--console` option), `--set`-style settings, the shader warm-up (`shaders`, `warm`, `translate --cache`) and the Windows target from `rust-toolchain.toml`.
@@ -115,22 +112,15 @@ Custom layers are experimental: detection is a best guess, so check each recipe 
 
 **Saves**
 
-- **Where saves are:** each layer's own data folder (`runtime/data` in its build, or `local/data` for VIctory-xmem and VIctory xmem for NVIDIA), one folder per title ID. XCL and TuxBox keep saves where the launcher can't see them, so they aren't listed.
+- **Where saves are:** each layer's own data folder (`runtime/data` in its build, or `local/data` for VIctory-xmem and VIctory xmem for NVIDIA), one folder per title ID.
 - **Game settings stay put:** a save is the title's `saves` and `storage` folders. The game's own settings container is never copied, so each layer keeps its own.
 - **Backups:** every restore, copy, import and shared-save sync backs up the save it replaces first, under `saves/backups/` in the data folder. The last 20 automatic backups of each save are kept; **Back up** makes ones that are never pruned.
 - **Sharing:** when you launch a layer, the launcher first brings in the copy of each shared title that another layer changed since the last sync. If more than one layer changed it, nothing is copied: the Saves page asks you to pick the save to keep. Close the game before changing its saves; Darner and larp can restart themselves, so a game may still be running after its launch shows as ended.
 
 **Launching and warming up**
 
-- **Launch argument placement:**
-
-  | Layer | Where launch arguments go |
-  | --- | --- |
-  | XCL | To the game |
-  | The Victory forks | To the layer. Arguments after `--` go to the game |
-  | TuxBox | To the layer |
-
-- **Warm-up progress:** XCL reports overall progress and time left. The Victory forks report a running count without a total. TuxBox prepares shaders with its own per-title profiles and reports no counts. On Linux, the warm-up runs through Proton's `runinprefix` so its progress reaches the launcher.
+- **Launch arguments** go to the layer. Arguments after `--` go to the game.
+- **Warm-up progress:** the Victory forks report a running count without a total. On Linux, the warm-up runs through Proton's `runinprefix` so its progress reaches the launcher.
 - **GPU pipelines:** what you wait for in game is the GPU making pipelines, not the shader translation. For the forks with a `victory warm` (and VIctory-xmem's `run.sh warm`), a warm-up you start on the Warm-up page also makes every pipeline your earlier sessions recorded. It takes longer than the shaders alone, most of all the first time and after a layer update. **Pause** freezes it and **Cancel** stops it; either way the next warm-up continues where it stopped. A warm-up before a launch skips this step.
 - **Parallel compiles:** each compile can hold over a gigabyte of RAM in the driver. Lower **Parallel compiles** on the Warm-up page if free RAM runs low.
 

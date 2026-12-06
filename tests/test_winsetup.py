@@ -243,8 +243,9 @@ class BuildCheckTests(unittest.TestCase):
             patch("sunset_launcher.backend.shutil.which", lambda name, path=None: None if name == "cargo" else name),
         ):
             library = Library(Path(directory))
-            with self.assertRaisesRegex(SetupRequired, "Missing build tools: Rust, Visual Studio C\\+\\+ Build Tools. "
-                                                       "Choose Install missing tools under Build tools"):
+            with self.assertRaisesRegex(SetupRequired, "Missing: Rust, Visual Studio C\\+\\+ Build Tools.\n(.|\n)*"
+                                                       "winget install --id Rustlang.Rustup(.|\n)*"
+                                                       "Or choose Install missing tools under Build tools"):
                 library.build(project, False, FakeRunner())
             self.assertFalse(library.source(project).exists())
 
@@ -252,6 +253,10 @@ class BuildCheckTests(unittest.TestCase):
 # The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
 @patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
 @patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
+# Installing clones and scans the source first; these tests skip the clone and accept the review.
+@patch.object(Library, "prepare_source", lambda library, project, runner, bundle_folder=None: "a" * 40)
+@patch("sunset_launcher.custom.review", lambda source: [])
+@patch.object(MainWindow, "_confirm_install", lambda self, entries: True)
 class PageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -268,7 +268,62 @@ def review(root: Path, limit: int = 12) -> list[Finding]:
     return findings
 
 
+_TESTING = re.compile(r"(^|/)(tests?|fixtures?|evidence|docs|examples?)/|(^|/)test_|_test\.")
+
+
+def review_diff(diff: str) -> list[Finding]:
+    """The same checks as review(), on the lines a diff adds: what an update brings that looks like malware, new
+    downloads in build scripts, new programs that come built, and new code that runs while it builds."""
+    added: dict[str, list[str]] = {}
+    binaries: list[str] = []
+    path = ""
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            path = line[4:].removeprefix("b/") if line[4:] != "/dev/null" else ""
+            continue
+        if line.startswith("Binary files ") and line.endswith(" differ"):
+            name = line.rsplit(" and ", 1)[-1].removesuffix(" differ").removeprefix("b/")
+            if name != "/dev/null" and Path(name).suffix.lower() in BINARY_SUFFIXES:
+                binaries.append(name)
+            continue
+        if path and line.startswith("+") and not line.startswith("+++"):
+            added.setdefault(path, []).append(line[1:])
+    findings: list[Finding] = []
+    warned: dict[str, list[str]] = {}
+    fetchers: dict[str, set[str]] = {}
+    build_code: list[str] = []
+    for name, lines in added.items():
+        file = Path(name)
+        if _TESTING.search(name) or (file.suffix.lower() not in SCRIPT_SUFFIXES and file.name not in {"Makefile", "CMakeLists.txt"}):
+            continue
+        if file.suffix.lower() == ".txt" and file.name != "CMakeLists.txt":
+            continue
+        text = "\n".join(lines)
+        for pattern, what in WARNINGS:
+            if re.search(pattern, text, re.I):
+                warned.setdefault(what, []).append(name)
+        builds = file.name == "build.rs" or file.suffix.lower() in {".sh", ".ps1", ".bat", ".cmd", ".py", ".cmake"} \
+            or file.name in {"Makefile", "CMakeLists.txt"}
+        if builds and NETWORK.search(text):
+            fetchers[name] = {host for host in URL.findall(text) if not host.endswith(("example.com", "localhost"))}
+        if file.name == "build.rs" or ("/" not in name and re.fullmatch(r"(build|setup|install)\.(sh|ps1|bat|cmd|py)", file.name)):
+            build_code.append(name)
+    for what, paths in warned.items():
+        shown = ", ".join(paths[:4]) + (f" and {len(paths) - 4} more" if len(paths) > 4 else "")
+        findings.append(Finding("warning", f"New code {what}: {shown}."))
+    if fetchers:
+        hosts = sorted(set().union(*fetchers.values()))
+        findings.append(Finding("note", "New downloads in: " + ", ".join(list(fetchers)[:5])
+                                + (f". Addresses: {', '.join(hosts[:8])}" if hosts else "") + "."))
+    if binaries:
+        findings.append(Finding("note", f"{len(binaries)} new or changed built programs or libraries, which cannot be "
+                                "read: " + ", ".join(binaries[:6]) + (" …" if len(binaries) > 6 else "") + "."))
+    if build_code:
+        findings.append(Finding("note", "Changed code that runs while it builds: " + ", ".join(build_code[:8]) + "."))
+    return findings
+
+
 __all__ = [
     "Finding", "Saved", "from_data", "load", "path_for", "project_from_data", "read", "remove",
-    "review", "save", "to_data",
+    "review", "review_diff", "save", "to_data",
 ]
