@@ -24,7 +24,9 @@ from . import downloads, saves
 from .packages import describe_missing
 from .catalog import Project, Recipe, all_projects, launch_settings
 from .proton import ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch
-from .shader_cache import cache_files, configure_gpu_cache, configure_shader_cache, remove_cache_file
+from .shader_cache import (
+    cache_files, configure_gpu_cache, configure_shader_cache, remove_cache_file, remove_empty_blob_folders,
+)
 from .sysinfo import gpu_vendor, process_tree, suspend_processes
 from .winsetup import detect as detect_build_tools
 from .winsetup import missing as missing_build_tools
@@ -1147,7 +1149,8 @@ class Library:
 
     def shader_usage(self, project: Project, runner: Runner) -> int:
         recipe = self._require_recipe(project)
-        return sum(info.st_size for _, info in cache_files(self.project_dir(project), recipe, runner.check_cancelled))
+        files = cache_files(self.project_dir(project), recipe, runner.check_cancelled, read_blobs=False)
+        return sum(info.st_size for _, info in files)
 
     def clear_shader_cache(self, project: Project, runner: Runner) -> int:
         recipe = self._require_recipe(project)
@@ -1158,6 +1161,7 @@ class Library:
             if remove_cache_file(path, info):
                 total += info.st_size
                 removed += 1
+        remove_empty_blob_folders(self.project_dir(project), recipe)
         runner.output(f"Removed {removed:,} shader cache files ({total:,} bytes).\n")
         return self.shader_usage(project, runner)
 

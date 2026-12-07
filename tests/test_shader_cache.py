@@ -52,6 +52,50 @@ class ShaderCacheTests(unittest.TestCase):
         self.assertTrue(all(not path.exists() for path in removed))
         self.assertTrue(all(path.is_file() for path in preserved))
 
+    def test_larp_clears_its_compiled_pipelines_and_keeps_the_lists_it_warms_from(self):
+        project = self.projects["cnf"]
+        pipelines = self.library.project_dir(project) / "runtime/cache/pipelines"
+        windows = pipelines / f"blobs-windows-v1-{'a' * 64}-{'0' * 15}1-plain"
+        wine = pipelines / "blobs-fc655974c51ad4fc"
+        removed = [
+            self.write(windows / "c4" / ("5" * 30), b"VICBLOB1" + b"x" * 24),
+            self.write(windows / "warm-manifest-v1.bin", b"VICMAN01"),
+            self.write(wine / "0a" / ("b" * 30), b"VICBLOB1"),
+            self.write(wine / "0a" / f"{'c' * 30}.4242.tmp", b""),
+            self.write(wine / "warm-manifest-v1.4242.tmp", b""),
+            self.write(pipelines / "blobs/ff" / ("e" * 30), b"VICBLOB1"),
+        ]
+        preserved = [
+            self.write(pipelines / "created-pipelines.bin", b"VICPSOS1"),
+            self.write(pipelines / "created-shaders.bin", b"VICPSHD1"),
+            self.write(pipelines / "quad-pipelines.txt"),
+            self.write(pipelines / "drawn-pipelines.txt"),
+            self.write(wine / "notes.txt"),
+            self.write(pipelines / "mine/0a" / ("b" * 30), b"VICBLOB1"),
+        ]
+        # A measure goes by the blob's name; a clear reads its header first.
+        foreign = self.write(wine / "0b" / ("d" * 30), b"not a blob")
+        preserved.append(foreign)
+        empty = wine / "1f"
+        empty.mkdir()
+        outside = self.write(self.root / "outside/0c" / ("f" * 30), b"VICBLOB1")
+        try:
+            (pipelines / "blobs-linked").symlink_to(outside.parent.parent, target_is_directory=True)
+        except OSError:
+            pass
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(self.library.shader_usage(project, self.runner), 32 + 8 + 8 + 8 + 10)
+            self.assertEqual(self.library.clear_shader_cache(project, self.runner), 10)
+        self.assertTrue(all(not path.exists() for path in removed))
+        self.assertTrue(all(path.is_file() for path in preserved))
+        self.assertTrue(outside.is_file())
+        # The folders the clear emptied go too; one still holding a file stays.
+        self.assertFalse(windows.exists())
+        self.assertFalse((pipelines / "blobs").exists())
+        self.assertFalse(empty.exists())
+        self.assertFalse((wine / "0a").exists())
+        self.assertTrue((wine / "0b").is_dir())
+
     def test_the_cache_in_the_prefix_does_not_follow_symlinks(self):
         project = self.projects["tuff"]
         cache = self.library.prefix(project) / WINE_LOCAL_APP_DATA / "victory/cache"

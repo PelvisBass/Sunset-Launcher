@@ -14,10 +14,19 @@ from .proton import proton_game_path
 
 
 WINE_LOCAL_APP_DATA = Path("drive_c/users/steamuser/AppData/Local")
+# larp keeps its compiled pipelines apart, one folder per GPU and driver (blobs-windows-v1-<adapter>-<driver>-plain) or
+# per vkd3d-proton build under Wine (blobs-<host>), each entry in a folder named by its first two hex digits. Its lists
+# of the pipelines earlier runs made (created-*.bin, *-pipelines.txt) stay: they are what it compiles at the menu.
+LARP_BLOBS = r"blobs(?:-[A-Za-z0-9-]+)?"
+LARP_BLOB_ENTRY = re.compile(rf"pipelines/{LARP_BLOBS}/[a-f0-9]{{2}}/[a-f0-9]{{30}}")
+LARP_MANIFEST = re.compile(rf"pipelines/{LARP_BLOBS}/warm-manifest-v1\.bin")
 VICTORY_FILES = re.compile(
     r"(?:shaders/(?:[a-f0-9]{16}/)?[a-f0-9]{2}/[a-f0-9]{62}"
-    r"|pipelines/(?:host-pipelines\.(?:bin|next|tmp)|(?:early|prebuilt)-pipelines\.txt))"
+    r"|pipelines/(?:host-pipelines\.(?:bin|next|tmp)|(?:early|prebuilt)-pipelines\.txt)"
+    rf"|pipelines/{LARP_BLOBS}/(?:[a-f0-9]{{2}}/[a-f0-9]{{30}}|warm-manifest-v1)(?:\.\d+\.tmp)?"
+    rf"|{LARP_MANIFEST.pattern})"
 )
+LARP_BLOB_FOLDER = re.compile(LARP_BLOBS)
 VKD3D_FILES = re.compile(r"vkd3d-proton(?:\.[^/]+)?\.cache(?:\.write)?")
 STEAM_FILES = re.compile(r"(?:[^/]+/)*[^/]+\.(?:dxvk-cache|foz|foz\.idx)")
 # The GPU driver's own pipeline cache for a Proton layer (NVIDIA's, or Mesa's for AMD and Intel).
@@ -98,6 +107,10 @@ def _valid_signature(path: Path, relative: str, pattern: re.Pattern[str], info: 
         signatures = (b"VKS",)
     elif pattern is VICTORY_FILES and relative.startswith("shaders/"):
         signatures = (b"VSH1", b"VSHE")
+    elif pattern is VICTORY_FILES and LARP_BLOB_ENTRY.fullmatch(relative):
+        signatures = (b"VICBLOB1",)
+    elif pattern is VICTORY_FILES and LARP_MANIFEST.fullmatch(relative):
+        signatures = (b"VICMAN01",)
     else:
         return True
     try:
@@ -110,8 +123,10 @@ def _valid_signature(path: Path, relative: str, pattern: re.Pattern[str], info: 
 
 
 def cache_files(
-    project_dir: Path, recipe: Recipe, check_cancelled: Callable[[], None],
+    project_dir: Path, recipe: Recipe, check_cancelled: Callable[[], None], *, read_blobs: bool = True,
 ) -> Iterator[tuple[Path, os.stat_result]]:
+    """The layer's cache files. Without read_blobs, larp's compiled pipelines go by their names alone: a measure
+    of tens of thousands of them reads no headers, while a clear reads each before removing it."""
     seen: set[Path] = set()
     for root, pattern in _locations(project_dir, recipe):
         if not _directory(root):
@@ -146,9 +161,34 @@ def cache_files(
                             continue
                         if not stat.S_ISREG(info.st_mode) or not _unlinked(info):
                             continue
-                    if _valid_signature(path, relative, pattern, info):
+                    if (not read_blobs and pattern is VICTORY_FILES and LARP_BLOB_ENTRY.fullmatch(relative)) or (
+                        _valid_signature(path, relative, pattern, info)
+                    ):
                         seen.add(path)
                         yield path, info
+
+
+def remove_empty_blob_folders(project_dir: Path, recipe: Recipe) -> None:
+    """Remove larp's pipeline folders a clear left empty: each blobs-* folder and its 256 two-digit ones.
+
+    rmdir removes only an empty folder and never follows a link, and each parent is checked to be a real folder."""
+    for root, pattern in _locations(project_dir, recipe):
+        pipelines = root / "pipelines"
+        if pattern is not VICTORY_FILES or not _directory(pipelines):
+            continue
+        with os.scandir(pipelines) as folders:
+            blobs = [Path(entry.path) for entry in folders if LARP_BLOB_FOLDER.fullmatch(entry.name)]
+        for folder in blobs:
+            if not _directory(folder):
+                continue
+            with os.scandir(folder) as children:
+                buckets = [Path(entry.path) for entry in children if re.fullmatch(r"[a-f0-9]{2}", entry.name)]
+            for bucket in (*buckets, folder):
+                try:
+                    if _directory(bucket):
+                        bucket.rmdir()
+                except OSError:
+                    pass
 
 
 def remove_cache_file(path: Path, scanned: os.stat_result) -> bool:
