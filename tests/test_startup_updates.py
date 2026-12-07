@@ -9,7 +9,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from sunset_launcher.backend import Library, OperationError, UpdateCheck, recipe_for
+from sunset_launcher.backend import Changes, Library, OperationError, UpdateCheck, recipe_for
 
 from sunset_launcher.ui import MainWindow, available_projects
 
@@ -160,6 +160,53 @@ class StartupUpdateTests(unittest.TestCase):
                 window.show()
                 self.app.processEvents()
                 self.assertEqual(usage.call_count, len(cached) + 1)
+            finally:
+                window.close()
+
+    def test_see_changes_interrupts_the_startup_measure_which_then_runs_again(self):
+        built = next(
+            (
+                project for project in available_projects()
+                if not project.upstream_unavailable and (recipe := recipe_for(project)) and recipe.shader_cache
+            ),
+            None,
+        )
+        if built is None:
+            self.skipTest("The fixture requires a supported build platform")
+        started = Event()
+        measures = []
+        changes = Changes("a" * 40, "c" * 40, ("ccccccc  2026-12-01  Dev: Faster shaders",), ("src/a.rs | 2 +-",),
+                          "+++ b/src/a.rs\n+fn faster() {}\n")
+        shown = []
+
+        def measure(project, runner):
+            measures.append(project.key)
+            if len(measures) == 1:
+                started.set()
+                runner.stopped.wait(2)
+                runner.check_cancelled()
+            return 3 * 1024 * 1024
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(Library, "revision", side_effect=lambda item: "a" * 40 if item == built else None),
+            patch.object(Library, "check_update", return_value=UpdateCheck("c" * 40, "Update available")),
+            patch.object(Library, "shader_usage", side_effect=measure),
+            patch.object(Library, "upstream_changes", lambda library, item, runner: changes),
+            patch.object(MainWindow, "_confirm_update", lambda window, item, result, findings: shown.append(item.key)),
+        ):
+            window = MainWindow(Path(directory), scan_runtime=False)
+            try:
+                (window.library.source(built) / ".git").mkdir(parents=True)
+                window._select(built)
+                window.show()
+                self.wait_for(started.is_set)
+                window._refresh_actions()
+                self.assertTrue(window.see_changes.isEnabled())
+                window.see_changes.click()
+                self.wait_for(lambda: shown and len(measures) == 2 and window.thread is None)
+                self.assertEqual(shown, [built.key])
+                self.assertIn("3", window.shader_cache_size.text())
             finally:
                 window.close()
 

@@ -1825,7 +1825,7 @@ class MainWindow(QMainWindow):
 
     def _show_install_review(self):
         scanned, self._scanned = self._scanned, []
-        if not scanned or self.thread is not None:
+        if not scanned or self._busy():
             return
         entries = [(self._project(key), revision, findings) for key, revision, findings in scanned]
         if not self._confirm_install(entries):
@@ -1840,9 +1840,14 @@ class MainWindow(QMainWindow):
 
         return ChangesWindow(self, project, changes, findings).exec() == QDialog.DialogCode.Accepted
 
+    def _busy(self) -> bool:
+        """A job is running that a new one would not interrupt: a startup check or measure may run beside a window,
+        and the job its answer starts takes the startup job's place."""
+        return self.thread is not None and not self._startup_check_running
+
     def _show_changes(self):
         result, self._changes = self._changes, None
-        if result is None or self.thread is not None:
+        if result is None or self._busy():
             return
         key, (changes, findings) = result
         project = self._project(key)
@@ -2097,7 +2102,7 @@ class MainWindow(QMainWindow):
         )
         self.update.setEnabled(can_start_job and recipe is not None and not upstream_unavailable and has_checkout)
         self.see_changes.setVisible(not self.selected.bundle)
-        self.see_changes.setEnabled(self.thread is None and recipe is not None and not upstream_unavailable and has_checkout)
+        self.see_changes.setEnabled(can_start_job and recipe is not None and not upstream_unavailable and has_checkout)
         self.update.setText("Import newer zip && build" if self.selected.bundle else "Update && build")
         self.update.setToolTip(upstream_unavailable or (
             f"Choose the folder a newer {self.selected.bundle_name} zip was extracted to, import it, then compile."
@@ -2471,6 +2476,9 @@ class MainWindow(QMainWindow):
         )
         if self.thread is not None:
             self._job_after_startup_check = job
+            # A startup measure that a job interrupts runs again once that job ends.
+            if self.worker is not None and self.worker.action == "shader_scan":
+                self._startup_scan_pending = True
             self._stop()
             self._refresh_actions()
             return

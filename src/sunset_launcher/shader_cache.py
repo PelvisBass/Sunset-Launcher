@@ -7,6 +7,7 @@ import re
 import stat
 from errno import ELOOP, ENOENT, ENOTDIR
 from collections.abc import Callable, Iterator
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from .catalog import Recipe
@@ -122,50 +123,99 @@ def _valid_signature(path: Path, relative: str, pattern: re.Pattern[str], info: 
         return False
 
 
-def cache_files(
-    project_dir: Path, recipe: Recipe, check_cancelled: Callable[[], None], *, read_blobs: bool = True,
-) -> Iterator[tuple[Path, os.stat_result]]:
-    """The layer's cache files. Without read_blobs, larp's compiled pipelines go by their names alone: a measure
-    of tens of thousands of them reads no headers, while a clear reads each before removing it."""
-    seen: set[Path] = set()
+def _scan_folder(
+    directory: str, prefix: str, pattern: re.Pattern[str], descend: bool,
+) -> tuple[list[tuple[str, str, os.stat_result]], list[tuple[str, str]]]:
+    """One folder's cache files by name (path, path under the root, stat), and its real subfolders to read next
+    (with their prefix under the root). Plain strings: a cache holds tens of thousands of files."""
+    files: list[tuple[str, str, os.stat_result]] = []
+    folders: list[tuple[str, str]] = []
+    try:
+        children = os.scandir(directory)
+    except (FileNotFoundError, NotADirectoryError):
+        return files, folders
+    with children:
+        for child in children:
+            try:
+                info = child.stat(follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            mode = info.st_mode
+            if stat.S_ISDIR(mode):
+                if descend and _unlinked(info):
+                    folders.append((child.path, f"{prefix}{child.name}/"))
+            elif stat.S_ISREG(mode) and _unlinked(info):
+                relative = prefix + child.name
+                if pattern.fullmatch(relative):
+                    files.append((child.path, relative, info))
+    return files, folders
+
+
+def _roots(project_dir: Path, recipe: Recipe) -> Iterator[tuple[Path, re.Pattern[str], bool]]:
     for root, pattern in _locations(project_dir, recipe):
-        if not _directory(root):
-            continue
-        # The checkout only has cache files at its root. Its build tree may be large.
-        shallow = root == project_dir / "source"
-        pending = [root]
+        if _directory(root):
+            # The checkout only has cache files at its root. Its build tree may be large.
+            yield root, pattern, root != project_dir / "source"
+
+
+def cache_files(
+    project_dir: Path, recipe: Recipe, check_cancelled: Callable[[], None],
+) -> Iterator[tuple[Path, os.stat_result]]:
+    """The layer's cache files, each checked to be what its name says (by its header) before a clear removes it."""
+    seen: set[Path] = set()
+    for root, pattern, descend in _roots(project_dir, recipe):
+        pending = [(str(root), "")]
         while pending:
             check_cancelled()
-            directory = pending.pop()
-            with os.scandir(directory) as children:
-                for child in children:
+            files, folders = _scan_folder(*pending.pop(), pattern, descend)
+            pending.extend(folders)
+            for name, relative, info in files:
+                path = Path(name)
+                if path in seen:
+                    continue
+                # On Windows DirEntry can return zero for file identity fields.
+                if os.name == "nt":
                     try:
-                        info = child.stat(follow_symlinks=False)
+                        info = path.lstat()
                     except FileNotFoundError:
                         continue
-                    if not _unlinked(info):
+                    if not stat.S_ISREG(info.st_mode) or not _unlinked(info):
                         continue
-                    path = Path(child.path)
-                    if stat.S_ISDIR(info.st_mode) and not shallow:
-                        pending.append(path)
-                    if not stat.S_ISREG(info.st_mode) or path in seen:
-                        continue
-                    relative = path.relative_to(root).as_posix()
-                    if not pattern.fullmatch(relative):
-                        continue
-                    # On Windows DirEntry can return zero for file identity fields.
-                    if os.name == "nt":
-                        try:
-                            info = path.lstat()
-                        except FileNotFoundError:
-                            continue
-                        if not stat.S_ISREG(info.st_mode) or not _unlinked(info):
-                            continue
-                    if (not read_blobs and pattern is VICTORY_FILES and LARP_BLOB_ENTRY.fullmatch(relative)) or (
-                        _valid_signature(path, relative, pattern, info)
-                    ):
+                if _valid_signature(path, relative, pattern, info):
+                    seen.add(path)
+                    yield path, info
+
+
+# On Linux each file's stat is a call that can wait on the disk when its metadata is not cached (as after a restart),
+# so a few folders are read at once; Windows lists sizes with the names, leaving only Python's own work, which threads
+# do not share. With the metadata cached, one thread measures ~30 GB in 115,000+ files in under a second.
+SCAN_THREADS = 1 if os.name == "nt" else 4
+
+
+def cache_usage(project_dir: Path, recipe: Recipe, check_cancelled: Callable[[], None]) -> int:
+    """The bytes of the layer's cache files, by their names alone: a measure opens none of the tens of thousands
+    there may be, while a clear (cache_files) reads each one's header before removing it."""
+    seen: set[str] = set()
+    total = 0
+    pool = ThreadPoolExecutor(SCAN_THREADS, thread_name_prefix="cache-scan")
+    try:
+        pending = {pool.submit(_scan_folder, str(root), "", pattern, descend): (pattern, descend)
+                   for root, pattern, descend in _roots(project_dir, recipe)}
+        while pending:
+            done, _ = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
+            check_cancelled()
+            for future in done:
+                pattern, descend = pending.pop(future)
+                files, folders = future.result()
+                for folder, prefix in folders:
+                    pending[pool.submit(_scan_folder, folder, prefix, pattern, descend)] = (pattern, descend)
+                for path, _, info in files:
+                    if path not in seen:
                         seen.add(path)
-                        yield path, info
+                        total += info.st_size
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+    return total
 
 
 def remove_empty_blob_folders(project_dir: Path, recipe: Recipe) -> None:
