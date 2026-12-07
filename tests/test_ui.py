@@ -263,6 +263,30 @@ class DesktopTests(unittest.TestCase):
                 finally:
                     window.close()
 
+    def test_the_window_mode_is_offered_for_larp_saved_and_sent_with_a_launch(self):
+        with TemporaryDirectory() as directory, patch.object(sys, "platform", "win32"):
+            data = Path(directory)
+            for expected in ("", "borderless"):
+                window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
+                try:
+                    window.rows["whiplash_amd"].click()
+                    self.assertTrue(window.display_mode_box.isHidden())
+                    window.rows["cnf"].click()
+                    self.assertFalse(window.display_mode_box.isHidden())
+                    # Game's choice first: larp's F10 and Alt+Enter keep the say until another is picked.
+                    self.assertEqual(window.display_mode.currentData(), expected)
+                    borderless = window.display_mode.findData("borderless")
+                    window.display_mode.setCurrentIndex(borderless)
+                    window.display_mode.activated.emit(borderless)
+                    game = data / "game.exe"
+                    game.touch()
+                    window.game.setText(str(game))
+                    with patch.object(window, "_begin_job") as begin:
+                        window._start((window.selected,), "launch")
+                    self.assertEqual(begin.call_args.args[0].display_mode, "borderless")
+                finally:
+                    window.close()
+
     def test_console_toggle_behaves_like_a_selector(self):
         from sunset_launcher.ui import SegmentedControl
 

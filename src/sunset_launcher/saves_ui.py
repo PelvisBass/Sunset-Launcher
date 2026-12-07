@@ -37,6 +37,19 @@ def _button(value: str, *, quiet: bool = False, primary: bool = False) -> QPushB
     return widget
 
 
+def page_heading(title: str, *actions: QWidget) -> QWidget:
+    """A page's title, with its page-wide actions on the right, the same height on every page."""
+    row = QWidget()
+    row.setFixedHeight(36)
+    line = QHBoxLayout(row)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.setSpacing(8)
+    line.addWidget(_label(title, "sectionTitle"), 1)
+    for action in actions:
+        line.addWidget(action)
+    return row
+
+
 def size_text(size: int) -> str:
     for unit in ("bytes", "KB", "MB", "GB"):
         if size < 1024 or unit == "GB":
@@ -110,12 +123,10 @@ class SavesPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 23, 24, 23)
         layout.setSpacing(12)
-        header = QHBoxLayout()
-        header.addWidget(_label("Saves", "sectionTitle"), 1)
-        refresh = _button("Refresh", quiet=True)
+        refresh = _button("Refresh")
+        refresh.setToolTip("Read every layer's saves again.")
         refresh.clicked.connect(self.refresh)
-        header.addWidget(refresh)
-        layout.addLayout(header)
+        layout.addWidget(page_heading("Saves", refresh))
         layout.addWidget(_label(
             "The game saves of every installed layer that keeps its own: back them up, restore them, copy one layer's "
             "save to another, or share a title's save between layers. Zips are the same as Darner's F1 EXPORT SAVE "

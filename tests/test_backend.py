@@ -399,6 +399,17 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(env["LARP_DATA_DIR"], str(self.library.project_dir(built) / "runtime" / "data"))
         # Upscaler, frame rate and the rest are larp's F10 menu's.
         self.assertFalse({"LARP_UPSCALER", "LARP_FRAME_RATE", "LARP_REFLEX"} & set(env))
+        # So is the window, unless one is picked: then LARP_DISPLAY_MODE fixes it, and Launch options still win.
+        self.assertNotIn("LARP_DISPLAY_MODE", env)
+        with patch.object(sys, "platform", "win32"):
+            with patch.object(runner, "run") as run:
+                self.library.launch(built, str(self.game), None, runner, display_mode="borderless")
+                self.assertEqual(run.call_args.kwargs["env"]["LARP_DISPLAY_MODE"], "borderless")
+                self.library.launch(built, str(self.game), None, runner, display_mode="borderless",
+                                    options="LARP_DISPLAY_MODE=windowed")
+                self.assertEqual(run.call_args.kwargs["env"]["LARP_DISPLAY_MODE"], "windowed")
+                with self.assertRaises(OperationError):
+                    self.library.launch(built, str(self.game), None, runner, display_mode="exclusive")
         self.library.delete_build(built, runner)
         self.assertTrue(program.is_file())
 

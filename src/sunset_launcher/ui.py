@@ -18,6 +18,7 @@ from PySide6.QtCore import QDateTime, QLocale, QMimeData, QPoint, QRectF, QSetti
 from PySide6.QtGui import QColor, QCloseEvent, QDesktopServices, QDrag, QIcon, QLinearGradient, QPainter, QPainterPath, QPixmap, QShowEvent, QTextCursor
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QLayout,
     QLineEdit, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea,
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
@@ -28,7 +29,7 @@ from .backend import (
     parse_launch_options, parse_warmup_progress, recipe_for,
 )
 from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects, launch_settings
-from .saves_ui import SavesPage
+from .saves_ui import SavesPage, page_heading
 from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
 from .proton import ProtonInstall, custom_proton, discover_proton, prepared_wine_prefix, proton_supported
@@ -202,6 +203,8 @@ def initials_badge(project: Project) -> QLabel:
 
 
 CONSOLE_LABELS = {"auto": "Automatic", "series-x": "Series X", "series-s": "Series S"}
+# The Play section's names, in a column of their own.
+FIELD_LABEL_WIDTH = 104
 # Two options show as buttons when both labels fit a button this long; longer ones get a list.
 SEGMENT_LABEL_LIMIT = 14
 
@@ -303,6 +306,8 @@ class NavButton(QPushButton):
         super().__init__()
         self.setCheckable(True)
         self.setProperty("nav", True)
+        # A click does not take focus, so the focus outline only marks keyboard use, not the last page clicked.
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName(title)
         layout = QHBoxLayout(self)
@@ -582,7 +587,8 @@ class Job(QObject):
     def __init__(
         self, library: Library, projects: tuple[Project, ...], action: str,
         game: str, proton: ProtonInstall | None, prepared_prefix: Path | None, launch_options: str = "",
-        *, console_mode: str | None = None, warm_jobs: int | None = None, warm_first: bool = False,
+        *, console_mode: str | None = None, display_mode: str | None = None, warm_jobs: int | None = None,
+        warm_first: bool = False,
         install_tools: bool = False, dlss: bool = False, amd: bool = False,
         warm_pipelines: bool = False, bundle_folder: Path | None = None,
     ):
@@ -595,6 +601,7 @@ class Job(QObject):
         self.prepared_prefix = prepared_prefix
         self.launch_options = launch_options
         self.console_mode = console_mode
+        self.display_mode = display_mode
         self.warm_jobs = warm_jobs
         self.warm_first = warm_first
         self.install_tools = install_tools
@@ -712,7 +719,7 @@ class Job(QObject):
                             self.library.launch(
                                 project, self.game, self.proton, self.runner,
                                 prepared_prefix=self.prepared_prefix, options=self.launch_options,
-                                console_mode=self.console_mode,
+                                console_mode=self.console_mode, display_mode=self.display_mode,
                             )
                             output("Exited successfully.\n")
                         elif self.action == "delete":
@@ -919,7 +926,9 @@ class MainWindow(QMainWindow):
         branding.addWidget(label("Sunset Launcher", "brand"), 1)
         layout.addLayout(branding)
         version = label(f"v{__version__}", "muted")
-        version.setIndent(45)
+        # Under the name: the mark's width and the row's spacing.
+        version.setIndent(32 + 9)
+        version.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(version)
         layout.addSpacing(12)
 
@@ -1086,29 +1095,31 @@ class MainWindow(QMainWindow):
         self.update = button("Update && build")
         self.update.setToolTip("Fetch upstream changes, fast-forward the checkout, then compile.")
         self.update.clicked.connect(self._update_selected)
-        self.see_changes = button("See changes", quiet=True)
-        self.see_changes.setToolTip("Fetch upstream and show its new commits, the files they change and anything that "
-                                    "stands out, before you update. The checkout is left as it is.")
-        self.see_changes.clicked.connect(lambda: self._start((self.selected,), "changes"))
         self.build = button("Rebuild")
         self.build.setToolTip("Compile the local checkout again.")
         self.build.clicked.connect(lambda: self._start((self.selected,), "build"))
+        self.see_changes = button("See changes")
+        self.see_changes.setToolTip("Fetch upstream and show its new commits, the files they change and anything that "
+                                    "stands out, before you update. The checkout is left as it is.")
+        self.see_changes.clicked.connect(lambda: self._start((self.selected,), "changes"))
         self.delete = button("Delete build…", quiet=True)
         self.delete.setProperty("danger", True)
         self.delete.setToolTip("Remove the recorded build outputs. The layer moves back to Install, or stays on Custom.")
         self.delete.clicked.connect(self._confirm_delete)
-        builds.addWidget(self.update)
-        builds.addWidget(self.see_changes)
-        builds.addWidget(self.build)
+        for widget in (self.update, self.build, self.see_changes):
+            builds.addWidget(widget)
         builds.addStretch()
         builds.addWidget(self.delete)
         layout.addLayout(builds)
 
-        layout.addWidget(section("Shaders"))
-        self.shader_cache_size = label("Shader cache", "muted", wrap=True)
-        layout.addWidget(self.shader_cache_size)
-        cache = QHBoxLayout()
+        self.shader_section = section("Shader cache")
+        layout.addWidget(self.shader_section)
+        self.shader_row = QWidget()
+        cache = QHBoxLayout(self.shader_row)
+        cache.setContentsMargins(0, 0, 0, 0)
         cache.setSpacing(8)
+        self.shader_cache_size = label("Not measured", "statValue")
+        self.shader_cache_size.setToolTip("Generated shaders and pipeline caches for this project.")
         self.open_warmup = button("Warm up…")
         self.open_warmup.setToolTip("Compile this layer's shaders for the shared game before playing.")
         self.open_warmup.clicked.connect(lambda: self._open_warmup(self.selected))
@@ -1119,24 +1130,42 @@ class MainWindow(QMainWindow):
         self.clear_shaders.setProperty("danger", True)
         self.clear_shaders.setToolTip("Remove generated shaders and pipeline caches for this project.")
         self.clear_shaders.clicked.connect(self._confirm_shader_clear)
-        cache.addWidget(self.open_warmup)
-        cache.addWidget(self.measure_shaders)
+        cache.addWidget(self.shader_cache_size)
         cache.addStretch()
-        cache.addWidget(self.clear_shaders)
-        layout.addLayout(cache)
+        for widget in (self.open_warmup, self.measure_shaders, self.clear_shaders):
+            cache.addWidget(widget)
+        layout.addWidget(self.shader_row)
 
         layout.addWidget(section("Play"))
-        self.runtime_box = QWidget()
-        runtime = QVBoxLayout(self.runtime_box)
+
+        def field(title: str, control: QWidget | QLayout) -> tuple[QWidget, QLabel]:
+            """A row of the Play section: its name in a column of its own, then the control."""
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(12)
+            name = label(title)
+            name.setProperty("fieldLabel", True)
+            name.setFixedWidth(FIELD_LABEL_WIDTH)
+            name.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+            name.setContentsMargins(0, 8, 0, 0)
+            line.addWidget(name)
+            if isinstance(control, QWidget):
+                line.addWidget(control, 1 if not isinstance(control, SegmentedControl) else 0)
+                if isinstance(control, SegmentedControl):
+                    line.addStretch()
+                name.setBuddy(control)
+            else:
+                line.addLayout(control, 1)
+            layout.addWidget(row)
+            return row, name
+
+        runtime = QVBoxLayout()
         runtime.setContentsMargins(0, 0, 0, 0)
-        runtime.setSpacing(4)
-        title = label("Proton version")
-        title.setProperty("fieldLabel", True)
-        runtime.addWidget(title)
+        runtime.setSpacing(2)
         self.proton = QComboBox()
         self.proton.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.proton.setMinimumWidth(100)
-        title.setBuddy(self.proton)
         self.proton.currentIndexChanged.connect(self._save_proton)
         runtime.addWidget(self.proton)
         links = QHBoxLayout()
@@ -1152,30 +1181,26 @@ class MainWindow(QMainWindow):
             links.addWidget(link)
         links.addStretch()
         runtime.addLayout(links)
-        layout.addWidget(self.runtime_box)
+        self.runtime_box, proton_title = field("Proton", runtime)
+        proton_title.setBuddy(self.proton)
 
-        self.console_mode_box = QWidget()
-        mode_layout = QHBoxLayout(self.console_mode_box)
-        mode_layout.setContentsMargins(0, 2, 0, 2)
-        mode_title = label("Console")
-        mode_title.setProperty("fieldLabel", True)
         self.console_mode = SegmentedControl()
         self.console_mode.setToolTip("The console model the game sees, which sets its memory and device type.")
-        mode_title.setBuddy(self.console_mode)
         self.console_mode.activated.connect(self._save_console_mode)
-        mode_layout.addWidget(mode_title)
-        mode_layout.addStretch()
-        mode_layout.addWidget(self.console_mode)
-        layout.addWidget(self.console_mode_box)
+        self.console_mode_box, _ = field("Console", self.console_mode)
 
-        options_title = label("Launch options")
-        options_title.setProperty("fieldLabel", True)
-        layout.addWidget(options_title)
+        self.display_mode = SegmentedControl()
+        self.display_mode.setToolTip(
+            "How the game's window starts. Game's choice leaves it to the layer's own setting (larp: F10's Display "
+            "mode, or Alt+Enter, which it remembers); Windowed or Borderless fixes it for this launch."
+        )
+        self.display_mode.activated.connect(self._save_display_mode)
+        self.display_mode_box, _ = field("Window", self.display_mode)
+
         self.launch_options = QLineEdit()
         self.launch_options.setClearButtonEnabled(True)
-        options_title.setBuddy(self.launch_options)
         self.launch_options.textChanged.connect(self._save_launch_options)
-        layout.addWidget(self.launch_options)
+        field("Launch options", self.launch_options)
 
         self.note = label("", "note", wrap=True)
         layout.addWidget(self.note)
@@ -1195,7 +1220,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 23, 24, 23)
         layout.setSpacing(12)
-        layout.addWidget(label("Install a layer", "sectionTitle"))
+        layout.addWidget(page_heading("Install a layer"))
         layout.addWidget(label(
             "Each layer is cloned from its upstream repository and built with your local tools. "
             + ("The launcher sets up any missing build tools first. " if sys.platform == "win32"
@@ -1228,16 +1253,13 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 23, 24, 23)
         layout.setSpacing(12)
-        layout.addWidget(label("Custom layers", "sectionTitle"))
+        layout.addWidget(page_heading("Custom layers"))
         caution = label(
             "⚠  Building runs the repository's code on your PC, so only add layers from people you trust. The "
             "launcher's scan reads the source for common signs of trouble, but it is not a security review.",
             wrap=True,
         )
         caution.setObjectName("caution")
-        caution.setStyleSheet(
-            "color: #ffcf9a; background: #2a2018; border: 1px solid #5a4330; border-radius: 10px; padding: 9px 12px;"
-        )
         layout.addWidget(caution)
         layout.addWidget(label(
             "Add a layer from its Git repository on GitHub, Codeberg, GitLab or any other Git host. The launcher reads "
@@ -1463,7 +1485,7 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 23, 24, 23)
         layout.setSpacing(12)
-        layout.addWidget(label("Shader warm-up", "sectionTitle"))
+        layout.addWidget(page_heading("Shader warm-up"))
         layout.addWidget(label(
             "Prepare a game's shaders, and for some layers its GPU pipelines, before you play, so it stutters less. "
             "Each layer runs its own warm-up with the same Proton prefix, caches and settings as Launch.",
@@ -1604,17 +1626,19 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(24, 23, 24, 23)
         layout.setSpacing(12)
-        header = QHBoxLayout()
-        header.addWidget(label("Activity", "sectionTitle"), 1)
         self.stop = button("Stop job")
+        self.stop.setProperty("danger", True)
         self.stop.clicked.connect(self._stop)
         self.stop.setEnabled(False)
-        header.addWidget(self.stop)
         logs = button("Open saved logs")
         logs.setToolTip("Open the current and previous launcher job logs.")
         logs.clicked.connect(lambda: self._open_folder(self.library.data / "logs", create=True))
-        header.addWidget(logs)
-        layout.addLayout(header)
+        layout.addWidget(page_heading("Activity", logs, self.stop))
+        layout.addWidget(label(
+            "Live output from the current job. The last two job logs are kept in the data folder, named by when they "
+            "started, the layer and the job.", "muted", wrap=True,
+        ))
+        layout.addSpacing(4)
         self.console = QPlainTextEdit()
         self.console.setObjectName("log")
         self.console.setReadOnly(True)
@@ -1657,6 +1681,14 @@ class MainWindow(QMainWindow):
         if modes:
             saved_mode = self.settings.value(f"consoleMode/{project.key}", modes[0], type=str)
             self.console_mode.setCurrentIndex(max(0, self.console_mode.findData(saved_mode)))
+        displays = recipe.display_modes if recipe is not None and recipe.display_env else ()
+        self.display_mode_box.setVisible(bool(displays))
+        self.display_mode.clear()
+        for title, value in displays:
+            self.display_mode.addItem(title, value)
+        if displays:
+            saved_display = self.settings.value(f"displayMode/{project.key}", "", type=str)
+            self.display_mode.setCurrentIndex(max(0, self.display_mode.findData(saved_display)))
         self.launch_options.setText(self.settings.value(f"launchOptions/{project.key}", "", type=str))
         self.launch_options.setPlaceholderText(recipe.options_hint if recipe is not None else "")
         self.launch_options.setToolTip(
@@ -1668,6 +1700,9 @@ class MainWindow(QMainWindow):
 
     def _save_console_mode(self):
         self.settings.setValue(f"consoleMode/{self.selected.key}", self.console_mode.currentData())
+
+    def _save_display_mode(self):
+        self.settings.setValue(f"displayMode/{self.selected.key}", self.display_mode.currentData())
 
     def _save_launch_options(self):
         self.settings.setValue(f"launchOptions/{self.selected.key}", self.launch_options.text().strip())
@@ -2112,8 +2147,13 @@ class MainWindow(QMainWindow):
         cache_supported = recipe is not None and recipe.shader_cache is not None
         cache_size = self.shader_sizes.get(self.selected.key)
         self.shader_cache_size.setText(
-            "Shader cache" if cache_size is None else f"Shader cache · {QLocale().formattedDataSize(cache_size, 1)}"
+            "Not measured" if cache_size is None else QLocale().formattedDataSize(cache_size, 1)
         )
+        self.shader_section.setVisible(cache_supported or bool(recipe and recipe.warmup))
+        self.shader_row.setVisible(cache_supported or bool(recipe and recipe.warmup))
+        self.shader_cache_size.setVisible(cache_supported)
+        self.clear_shaders.setVisible(cache_supported)
+        self.measure_shaders.setVisible(cache_supported)
         self.measure_shaders.setEnabled(can_start_job and cache_supported)
         self.open_warmup.setVisible(recipe is not None and bool(recipe.warmup))
         if self.build_tools_card is not None:
@@ -2467,6 +2507,7 @@ class MainWindow(QMainWindow):
         job = Job(
             self.library, projects, action, game, self._chosen_proton(), self._prepared_prefix(), options,
             console_mode=self.console_mode.currentData() if uses_layer else None,
+            display_mode=self.display_mode.currentData() if action == "launch" else None,
             warm_jobs=jobs if uses_layer else None,
             warm_first=action == "launch" and self.warm_before_launch.isChecked() and self._needs_warmup(projects[0], game),
             install_tools=install_tools, dlss=dlss, amd=amd,

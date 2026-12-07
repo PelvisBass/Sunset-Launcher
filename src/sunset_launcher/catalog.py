@@ -45,6 +45,10 @@ class Recipe:
     console_modes: tuple[str, ...] = ()
     console_env: str = ""
     console_env_values: tuple[tuple[str, str], ...] = ()
+    # How the game's window starts, as (label, value) with the layer's own choice ("") first: a value goes in
+    # display_env for the run, and the layer's own setting (its in-game menu, Alt+Enter) applies otherwise.
+    display_env: str = ""
+    display_modes: tuple[tuple[str, str], ...] = ()
     # Arguments a console mode adds before Launch options' own.
     console_args: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Where the layer keeps its titles' data (`<title id>/saves`), for the Saves page, when its launch_paths have no
@@ -607,6 +611,9 @@ LARP_LINUX = dict(
 )
 LARP_COMMON = dict(
     command=LARP_LAUNCH,
+    # LARP_DISPLAY_MODE fixes F10's Display mode for the run; left unset, F10 and Alt+Enter choose (and remember).
+    display_env="LARP_DISPLAY_MODE",
+    display_modes=(("Game's choice", ""), ("Windowed", "windowed"), ("Borderless", "borderless")),
     options_hint=LARP_OPTIONS,
     shader_cache="larp",
     setting_prefix="LARP_",

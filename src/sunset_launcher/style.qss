@@ -204,3 +204,10 @@ QPushButton[segment="true"][position="middle"] { border-left: 0; }
 QPushButton[segment="true"][position="only"] { border-radius: 7px; }
 QPushButton[segment="true"]:checked { background: #4a2f48; color: #ffd2e6; border-color: #a86591; }
 QPushButton[segment="true"]:hover:!checked { background: #2a2032; }
+QLabel#caution {
+    color: #ffcf9a;
+    background: #2a2018;
+    border: 1px solid #5a4330;
+    border-radius: 10px;
+    padding: 9px 12px;
+}

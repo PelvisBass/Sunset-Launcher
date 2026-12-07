@@ -1330,14 +1330,22 @@ class Library:
     def launch(
         self, project: Project, raw_game: str, proton: ProtonInstall | None,
         runner: Runner, *, prepared_prefix: Path | None = None, options: str = "", console_mode: str | None = None,
+        display_mode: str | None = None,
     ) -> None:
         recipe = self._require_recipe(project)
         if self.revision(project) is None:
             raise OperationError("Build this project successfully before launching.")
         game = self.game_path(project, raw_game)
+        # The picked window mode; Launch options' own entry for the variable still wins.
+        display = {}
+        if display_mode and recipe.display_env:
+            if display_mode not in {value for _, value in recipe.display_modes}:
+                raise OperationError(f"Unsupported display mode for {project.name}: {display_mode}")
+            display = {recipe.display_env: display_mode}
         command, env, cwd = self._invocation(
             project, recipe, recipe.command, game, proton, runner,
             prepared_prefix=prepared_prefix, options=options, console_mode=console_mode, settings_as_args=True,
+            extra_env=display,
         )
         try:
             self.sync_saves(project, all_projects(), runner)
