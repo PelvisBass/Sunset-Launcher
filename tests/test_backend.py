@@ -376,7 +376,9 @@ class LibraryTests(unittest.TestCase):
         built, source = (next(project for project in PROJECTS if project.key == key) for key in ("cnf_package", "cnf"))
         self.assertEqual(self.library.bundle_root(built, package), package)
         self.assertIsNone(self.library.bundle_root(built, downloads))
-        self.assertEqual((source.repository, source.bundle), ("https://github.com/gamingwithhomie/larp", ""))
+        self.assertEqual((source.repository, source.bundle), ("https://github.com/larpcity/larp", ""))
+        # gamingwithhomie/larp moved to the larpcity organization: its checkouts follow on their next build.
+        self.assertTrue(self.library._moved(source, "https://github.com/gamingwithhomie/larp.git"))
 
         runner = Runner(self.output.append)
         self.assertTrue(self.library.import_bundle(built, package, runner))

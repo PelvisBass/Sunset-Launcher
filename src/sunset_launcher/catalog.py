@@ -575,7 +575,9 @@ WHIPLASH_AMD_RECIPES = {
 # bin\larp.exe beside its launch scripts), is imported from its extracted folder, as Whiplash's zip is. Its settings
 # are the F10 menu's, saved in its data folder (a LARP_ variable in Launch options fixes one for the run). The title
 # gets -skipToIIS, as its launch.ps1 passes unless asked for the intro.
-LARP_REPOSITORY = "https://github.com/gamingwithhomie/larp"
+LARP_REPOSITORY = "https://github.com/larpcity/larp"
+# Moved from its author's account to the larpcity organization in December 2026, history unchanged.
+LARP_PREVIOUS = ("https://github.com/gamingwithhomie/larp",)
 LARP_LAUNCH = ("{artifact}", "run", "{game}", "--execute", "--console", "{console_mode}", "{options}", "--", "-skipToIIS")
 LARP_OPTIONS = "e.g. --card-budget 6000 LARP_DLSS_PRESET=K · larp's own options"
 
@@ -750,6 +752,7 @@ PROJECTS = (
         repository=LARP_REPOSITORY,
         setup_url=f"{LARP_REPOSITORY}#building-from-source",
         recipes=LARP_SOURCE_RECIPES,
+        previous_repositories=LARP_PREVIOUS,
         game_input="file",
         accent="#f2c14e",
     ),
