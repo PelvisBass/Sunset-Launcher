@@ -33,6 +33,10 @@ class Recipe:
     companion_outputs: tuple[str, ...] = ()
     # Folders named to the layer by a variable: under the layer's runtime folder, or "{repo}/..." in its source.
     launch_paths: tuple[tuple[str, str], ...] = ()
+    # Files named to the layer by a variable, as (variable, file under the runtime folder, the copy it starts from:
+    # "{repo}/..."). The copy is made at the first launch and never again, so what the layer writes there (keys
+    # rebound in its menu) outlives a rebuild or a newer zip. With neither file, the variable is left unset.
+    launch_files: tuple[tuple[str, str, str], ...] = ()
     # A VIctory-style program's name (victory, darner, larp, ...), whose <NAME>_CACHE_DIR it sets.
     shader_cache: str | None = None
     # Shown in the Launch options field. {options} in command marks where its arguments go.
@@ -678,6 +682,43 @@ LARP_PACKAGE_RECIPES = {
     "windows": Recipe(requirements=("Windows 10 or 11 x64.", *LARP_REQUIREMENTS), runtime="native", **LARP_PACKAGE_COMMON),
 }
 
+
+# Gimzzy's larp: a fork of CNF's larp with mouse and keyboard (Darner's), Streamline frame generation and MFG
+# Unlocker loading. It has no public repository: its source (GimzzyLarpV<version>-Src.zip, no top folder) and its
+# build (GimzzyLarpV<version>.zip, whose top folder has changed name between releases: Gimzzy-Larp, GimzzyLarpV4)
+# are imported from their extracted folders. It runs as larp does; what its play.cmd adds is mouse and keyboard,
+# from a bindings.ini that F10's Keybinds rewrites, kept here in the data folder so a newer zip does not undo it.
+GIMZZY_BINDINGS = "data/bindings.ini"
+# Under Proton it starts with what CNF's linux/run.sh sets, as Gimzzy has no Linux script of its own, less the
+# DirectStorage worker and staging switches, which its larp does not read.
+GIMZZY_LINUX = dict(
+    LARP_LINUX,
+    launch_note="Gimzzy has no Linux script of its own: under Proton it starts with the settings of CNF's larp "
+                "that it reads.",
+    launch_env=tuple((key, value) for key, value in LARP_LINUX["launch_env"]
+                     if key not in ("LARP_DSTORAGE_WORKERS", "LARP_DSTORAGE_STAGING_MB")),
+)
+GIMZZY_REQUIREMENTS = ("An NVIDIA card with a current driver, as Gimzzy's notes say.",)
+GIMZZY_SOURCE_RECIPES = {
+    host: replace(
+        recipe,
+        launch_files=(("LARP_MNK_BINDINGS", GIMZZY_BINDINGS,
+                       "{repo}/crates/larp-hle/src/modules/gameinput/default-bindings.ini"),),
+        requirements=(*recipe.requirements[:-1], *GIMZZY_REQUIREMENTS),
+        **(GIMZZY_LINUX if host == "linux" else {}),
+    )
+    for host, recipe in LARP_SOURCE_RECIPES.items()
+}
+GIMZZY_PACKAGE_RECIPES = {
+    host: replace(
+        recipe,
+        launch_files=(("LARP_MNK_BINDINGS", GIMZZY_BINDINGS, "{repo}/bin/bindings.ini"),),
+        requirements=(*recipe.requirements[:-1], *GIMZZY_REQUIREMENTS),
+        **(GIMZZY_LINUX if host == "linux" else {}),
+    )
+    for host, recipe in LARP_PACKAGE_RECIPES.items()
+}
+
 PROJECTS = (
     Project(
         key="nvidia",
@@ -774,6 +815,32 @@ PROJECTS = (
         accent="#d9a62e",
         bundle="larp",
         bundle_name="larp",
+        bundle_marker="bin/larp.exe",
+    ),
+    Project(
+        key="gimzzy",
+        name="Gimzzy (larp)",
+        description="Gimzzy's larp, a CNF larp fork with mouse and keyboard, built from its source zip.",
+        repository="",
+        setup_url="",
+        recipes=GIMZZY_SOURCE_RECIPES,
+        game_input="file",
+        accent="#c77dff",
+        bundle="GimzzyLarp-Src",
+        bundle_name="Gimzzy source",
+        bundle_marker="apps/larp/Cargo.toml",
+    ),
+    Project(
+        key="gimzzy_package",
+        name="Gimzzy (larp, prebuilt)",
+        description="Gimzzy's larp as Gimzzy built it, imported from its release zip: nothing to compile.",
+        repository="",
+        setup_url="",
+        recipes=GIMZZY_PACKAGE_RECIPES,
+        game_input="file",
+        accent="#9d4edd",
+        bundle="GimzzyLarpV4",
+        bundle_name="Gimzzy",
         bundle_marker="bin/larp.exe",
     ),
     Project(

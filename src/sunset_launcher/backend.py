@@ -1233,10 +1233,19 @@ class Library:
                     tool_path=host_environment().get("PATH"), verb=proton_verb,
                 )
         extra_env = self._layer_files(project, recipe, runner, dict(extra_env or {}))
-        if recipe.launch_paths:
+        if recipe.launch_paths or recipe.launch_files:
             env = os.environ.copy() if env is None else env
             for variable, directory in recipe.launch_paths:
                 path = self._layer_path(project, directory)
+                env[variable] = proton_game_path(path) if recipe.runtime == "proton" else str(path)
+            for variable, file, shipped in recipe.launch_files:
+                path = self._layer_path(project, file)
+                if not path.is_file():
+                    start = self._layer_path(project, shipped)
+                    if not start.is_file():
+                        continue
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(start, path)
                 env[variable] = proton_game_path(path) if recipe.runtime == "proton" else str(path)
         if recipe.shader_cache:
             env = os.environ.copy() if env is None else env

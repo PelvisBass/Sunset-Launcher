@@ -44,14 +44,16 @@ class RecipeTests(unittest.TestCase):
         with patch.object(sys, "platform", "linux"):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
-                ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton"],
+                ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton",
+                 "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
                 {project.key: recipe_for(project) and recipe_for(project).runtime for project in PROJECTS},
                 {"nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
-                 "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "whiplash_nvidia": "native", "whiplash_amd": "native"},
+                 "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "gimzzy": "native", "gimzzy_package": "native",
+                 "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
             self.assertTrue(all(recipe_for(project) is None for project in PROJECTS))
@@ -157,7 +159,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(modes["razda4a"], {("series-s", "series-x")})  # Its launchers start Series S
         for key in ("nvidia", "nvidia_rt", "tuff", "miranda", "whiplash_nvidia"):
             self.assertEqual(modes[key], {()}, key)  # The in-game F1 menu's saved console wins over `play`'s
-        for key in ("whiplash_amd", "cnf"):
+        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package"):
             self.assertEqual(modes[key], {("series-x", "series-s")}, key)
 
     def test_launch_arguments_go_where_each_layer_reads_them(self):
@@ -178,6 +180,8 @@ class RecipeTests(unittest.TestCase):
             "cnf_package": ["layer.exe", "run", "Game.exe", "--execute", "--console", "series-s", "--flag", "value", "--",
                             "-skipToIIS"],
         }
+        # Gimzzy's larp runs as CNF's does.
+        expected["gimzzy"] = expected["gimzzy_package"] = expected["cnf"]
         for project in PROJECTS:
             for host, recipe in project.recipes.items():
                 with self.subTest(project=project.name, host=host):
@@ -459,6 +463,70 @@ class LibraryTests(unittest.TestCase):
             self.assertNotIn("PROTON_FORCE_NVAPI", amd)
             self.assertNotIn("AMD_VULKAN_ICD", dict(launch_settings(project.recipes["linux"], "")))
             self.assertEqual(launch_settings(project.recipes["windows"], "nvidia"), ())
+
+    def test_gimzzy_imports_its_two_zips_and_keeps_its_keys_in_the_data_folder(self):
+        from sunset_launcher.catalog import launch_settings
+
+        downloads = self.root / "Downloads"
+        # The source zip has no top folder; the program's has one, named anew by some releases.
+        sources = downloads / "GimzzyLarpV4.0.4-Src"
+        (sources / "apps" / "larp").mkdir(parents=True)
+        (sources / "apps" / "larp" / "Cargo.toml").write_text("[package]\nname = \"larp\"\n", encoding="utf-8")
+        (sources / "COPYRIGHT-GIMZZY.txt").touch()
+        package = downloads / "GimzzyLarpV4"
+        (package / "bin").mkdir(parents=True)
+        (package / "bin" / "larp.exe").write_bytes(b"MZ built by Gimzzy")
+        (package / "bin" / "bindings.ini").write_text("MoveUp = W\n", encoding="utf-8")
+        (package / "COPYRIGHT-GIMZZY.txt").touch()
+        older = downloads / "Gimzzy-Larp"
+        (older / "bin").mkdir(parents=True)
+        (older / "bin" / "larp.exe").touch()
+        source, built = (next(project for project in PROJECTS if project.key == key) for key in ("gimzzy", "gimzzy_package"))
+        self.assertEqual(self.library.bundle_root(source, sources), sources)
+        self.assertEqual(self.library.bundle_root(built, package), package)
+        self.assertEqual(self.library.bundle_root(built, downloads), package)
+        self.assertEqual(self.library.bundle_root(built, older), older)
+        # Neither zip is taken for the other (the program's is found beside the source's, as the layer's own folder),
+        # and installing one never brings in the other.
+        self.assertIsNone(self.library.bundle_root(source, package))
+        self.assertEqual(self.library.bundle_root(built, sources), package)
+        self.assertNotEqual(source.bundle_name, built.bundle_name)
+
+        runner = Runner(self.output.append)
+        self.assertTrue(self.library.import_bundle(built, package, runner))
+        self.library.build(built, False, runner)
+        bindings = self.library.project_dir(built) / "runtime" / "data" / "bindings.ini"
+
+        def launch_env(project):
+            with patch.object(sys, "platform", "win32"), patch.object(runner, "run") as run:
+                self.library.launch(project, str(self.game), None, runner)
+                return run.call_args.kwargs["env"]
+
+        # Mouse and keyboard is on, as play.cmd has it, from a copy of the zip's keys in the data folder.
+        self.assertEqual(launch_env(built)["LARP_MNK_BINDINGS"], str(bindings))
+        self.assertEqual(bindings.read_text(encoding="utf-8"), "MoveUp = W\n")
+        # Keys F10 rebinds stay, even after a newer zip.
+        bindings.write_text("MoveUp = Up\n", encoding="utf-8")
+        (package / "bin" / "bindings.ini").write_text("MoveUp = W\nMoveDown = S\n", encoding="utf-8")
+        self.assertTrue(self.library.import_bundle(built, package, runner))
+        self.assertEqual(launch_env(built)["LARP_MNK_BINDINGS"], str(bindings))
+        self.assertEqual(bindings.read_text(encoding="utf-8"), "MoveUp = Up\n")
+        # With no keys to start from, mouse and keyboard stays off rather than reading a file that is not there.
+        bindings.unlink()
+        (self.library.source(built) / "bin" / "bindings.ini").unlink()
+        self.assertNotIn("LARP_MNK_BINDINGS", launch_env(built))
+        self.assertFalse(bindings.exists())
+        # The source build starts from the default keys in its source.
+        self.assertEqual(source.recipes["linux"].launch_files[0][2],
+                         "{repo}/crates/larp-hle/src/modules/gameinput/default-bindings.ini")
+
+        for project in (source, built):
+            linux = dict(launch_settings(project.recipes["linux"], "nvidia"))
+            self.assertEqual(linux["VKD3D_CONFIG"], "pipeline_library_app_cache")
+            self.assertEqual(linux["PROTON_FORCE_NVAPI"], "1")
+            # Gimzzy's larp does not read these two of CNF's switches.
+            self.assertFalse({"LARP_DSTORAGE_WORKERS", "LARP_DSTORAGE_STAGING_MB"} & set(linux))
+            self.assertNotIn("LARP_PIPELINE_BLOBS", project.recipes["linux"].launch_note)
 
     def test_clone_build_update_and_launch(self):
         first = self.git(self.origin, "rev-parse", "HEAD")

@@ -62,7 +62,7 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertNotIn("xmem", window.rows)
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
+                                 ["nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "whiplash_nvidia", "whiplash_amd"])
                 for key, row in window.rows.items():
                     row.click()
                     self.assertTrue(window.runtime_box.isHidden(), key)
@@ -391,7 +391,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["tuff", "nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd"])
+                                 ["tuff", "nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "whiplash_nvidia", "whiplash_amd"])
                 window.project_list.move_row(window.rows["nvidia"], 0)
                 window.project_list.move_row(window.rows["tuff"], len(window.rows))
                 self.assertEqual(window.selected.key, "nvidia")
@@ -401,7 +401,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "whiplash_nvidia", "whiplash_amd", "tuff"])
+                                 ["nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "whiplash_nvidia", "whiplash_amd", "tuff"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
                     # The Whiplash layers come from a zip: a newer one is imported with their own Update. Layers whose
