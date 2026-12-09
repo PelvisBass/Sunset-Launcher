@@ -45,7 +45,7 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
                 ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton",
-                 "proton", "proton", "proton", "proton", "proton"],
+                 "proton", "proton", "proton", "proton", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -53,7 +53,7 @@ class RecipeTests(unittest.TestCase):
                 {"nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "gimzzy": "native", "gimzzy_package": "native",
-                 "dilih_package": "native", "neo_package": "native", "minixs": "native",
+                 "dilih_package": "native", "neo_package": "native", "minixs": "native", "vodka": "native",
                  "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -160,7 +160,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(modes["razda4a"], {("series-s", "series-x")})  # Its launchers start Series S
         for key in ("nvidia", "nvidia_rt", "tuff", "miranda", "whiplash_nvidia"):
             self.assertEqual(modes[key], {()}, key)  # The in-game F1 menu's saved console wins over `play`'s
-        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs"):
+        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka"):
             self.assertEqual(modes[key], {("series-x", "series-s")}, key)
 
     def test_launch_arguments_go_where_each_layer_reads_them(self):
@@ -182,7 +182,7 @@ class RecipeTests(unittest.TestCase):
                             "-skipToIIS"],
         }
         # Gimzzy's larp, larp-dilih and MiniXS (its `run`) run as CNF's larp does.
-        for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs"):
+        for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka"):
             expected[key] = expected["cnf"]
         for project in PROJECTS:
             for host, recipe in project.recipes.items():
@@ -562,6 +562,23 @@ class LibraryTests(unittest.TestCase):
             # Its replacement shaders are in the program: no folder is named for them.
             self.assertEqual(recipe.launch_paths, (("LARP_DATA_DIR", "data"),))
             self.assertTrue(recipe.needs_dxc)
+
+    def test_vodka_builds_its_own_program_from_larps_package(self):
+        from sunset_launcher.catalog import launch_settings
+
+        vodka = next(project for project in PROJECTS if project.key == "vodka")
+        self.assertEqual(vodka.repository, "https://github.com/skuza-oss/vodka")
+        for host, artifact in (("linux", "target/x86_64-pc-windows-msvc/release/vodka.exe"),
+                               ("windows", "target/release/vodka.exe")):
+            recipe = vodka.recipes[host]
+            self.assertEqual(recipe.artifact, artifact)
+            self.assertEqual(recipe.steps[0].command[-2:], ("-p", "larp"))
+            self.assertIn(("LARP_SHADER_REPLACE", "{repo}/target/shader-replace"), recipe.launch_paths)
+            self.assertTrue(recipe.needs_dxc and recipe.streamline and recipe.fidelityfx)
+        linux = dict(launch_settings(vodka.recipes["linux"], "nvidia"))
+        self.assertEqual(linux["VKD3D_CONFIG"], "pipeline_library_app_cache")
+        self.assertNotIn("LARP_DSTORAGE_STAGING_MB", linux)
+        self.assertFalse(any("larp.exe" in text for text in vodka.recipes["windows"].requirements))
 
     def test_clone_build_update_and_launch(self):
         first = self.git(self.origin, "rev-parse", "HEAD")

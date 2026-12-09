@@ -792,6 +792,36 @@ MINIXS_RECIPES = {
     for host, recipe in LARP_SOURCE_RECIPES.items()
 }
 
+# skuza's VODKA: a larp fork for higher frame rates and steady VRAM, NVIDIA RTX only, with VI-Ultrawide built in.
+# Its workspace builds vodka.exe from package larp, with the replacement shaders compiled by DXC into
+# target/shader-replace as larp's are; it takes larp's run arguments and folders. Its DirectStorage has no staging
+# switch, so under Proton that one of CNF's settings is left out. Its own launcher (Tauri) is not built.
+VODKA_REPOSITORY = "https://github.com/skuza-oss/vodka"
+VODKA_REQUIREMENTS = (
+    "An NVIDIA GeForce RTX card: VODKA's team builds and tests on NVIDIA only and says AMD cards often crash.",
+    "An x86-64-v3 CPU (AVX2).",
+)
+VODKA_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(Step(recipe.steps[0].command, "Build VODKA" + (" for Windows" if host == "windows" else "")),),
+        artifact=recipe.artifact.replace("larp.exe", "vodka.exe"),
+        requirements=(
+            *recipe.requirements[:2 if host == "linux" else 1],
+            *(() if host == "linux" else
+              ("Microsoft's Direct3D 12 Agility SDK 1.620.2 in a D3D12 folder beside vodka.exe: its "
+               "scripts\\get-runtimes.ps1 -Components D3D12 fetches it.",)),
+            *VODKA_REQUIREMENTS,
+        ),
+        **(dict(
+            launch_note="VODKA is Windows only upstream: under Proton it starts with the settings of CNF's larp that it "
+                        "reads, and is untested.",
+            launch_env=tuple((key, value) for key, value in recipe.launch_env if key != "LARP_DSTORAGE_STAGING_MB"),
+        ) if host == "linux" else {}),
+    )
+    for host, recipe in LARP_SOURCE_RECIPES.items()
+}
+
 PROJECTS = (
     Project(
         key="nvidia",
@@ -954,6 +984,16 @@ PROJECTS = (
         recipes=MINIXS_RECIPES,
         game_input="file",
         accent="#4cc9f0",
+    ),
+    Project(
+        key="vodka",
+        name="VODKA",
+        description="skuza's larp fork for higher frame rates and steady VRAM on NVIDIA RTX cards, with ultrawide built in.",
+        repository=VODKA_REPOSITORY,
+        setup_url=VODKA_REPOSITORY,
+        recipes=VODKA_RECIPES,
+        game_input="file",
+        accent="#e0e7ff",
     ),
     Project(
         key="whiplash_nvidia",
