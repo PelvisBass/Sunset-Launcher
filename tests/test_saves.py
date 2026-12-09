@@ -219,6 +219,23 @@ class SharingTests(unittest.TestCase):
         self.assertEqual(saves.read_zip(backup.path, TITLE)[
             saves.PurePosixPath(f"{SLOTS}/Player~333dc56ddffd8ea0/v10/0")], b"level 7")
 
+    def test_a_layer_started_once_but_never_saved_has_no_save_and_takes_a_shared_one(self):
+        # A first start makes the save folders, and the game's settings, before anything is saved.
+        empty = self.folder(self.whiplash)
+        (empty / SLOTS).mkdir(parents=True)
+        settings_file = empty / f"{SLOTS}/SettingsProfileSettings~0b4e25fca06268d0/v1/0"
+        settings_file.parent.mkdir(parents=True)
+        settings_file.write_text("whiplash's", encoding="utf-8")
+        (empty / "storage" / "cloudpers").mkdir(parents=True)
+        self.assertEqual(saves.titles(empty.parent), [])
+        self.assertEqual(saves.fingerprint(empty), "")
+        with self.assertRaises(saves.SaveError):
+            self.library.share_saves(TITLE, [self.whiplash, self.larp], self.whiplash)
+        write_save(self.folder(self.larp), "level 5")
+        self.library.share_saves(TITLE, [self.larp, self.whiplash], self.larp)
+        self.assertEqual((progress(empty), settings(empty)), ("level 5", "whiplash's"))
+        self.assertEqual(saves.backups(self.library.save_backups(self.whiplash, TITLE)), [])
+
     def test_stopping_sharing_leaves_each_layer_its_save(self):
         write_save(self.folder(self.darner), "level 7")
         self.library.share_saves(TITLE, [self.darner, self.larp], self.darner)

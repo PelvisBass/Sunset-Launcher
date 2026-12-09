@@ -91,6 +91,11 @@ def _files(folder: Path) -> list[tuple[PurePosixPath, Path]]:
     return found
 
 
+def _holds_save(files: list[tuple[PurePosixPath, Path]]) -> bool:
+    """Whether a title's files (`_files`) hold a save: a file in its saves folder, not only empty folders."""
+    return any(name.parts[0] == NEEDED for name, _ in files)
+
+
 def titles(data: Path) -> list[TitleSave]:
     """The titles with a save in a layer's data folder, most recently saved first."""
     if not data.is_dir():
@@ -99,7 +104,11 @@ def titles(data: Path) -> list[TitleSave]:
     for folder in data.iterdir():
         if not (folder.is_dir() and TITLE.fullmatch(folder.name) and (folder / NEEDED).is_dir()):
             continue
-        files = [path for _, path in _files(folder)]
+        listed = _files(folder)
+        # A game started once makes the save folders before it saves anything: no save yet.
+        if not _holds_save(listed):
+            continue
+        files = [path for _, path in listed]
         stats = [path.stat() for path in files]
         modified = max((item.st_mtime for item in stats), default=(folder / NEEDED).stat().st_mtime)
         found.append(TitleSave(folder.name.upper(), folder, modified, sum(item.st_size for item in stats)))
@@ -111,8 +120,11 @@ def fingerprint(folder: Path) -> str:
     Empty when there is no save."""
     if not (folder / NEEDED).is_dir():
         return ""
+    files = _files(folder)
+    if not _holds_save(files):
+        return ""
     digest = hashlib.sha256()
-    for name, path in _files(folder):
+    for name, path in files:
         digest.update(str(name).encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
 
@@ -120,7 +132,7 @@ def fingerprint(folder: Path) -> str:
 def export(folder: Path, to: Path) -> Path:
     """Write the save in a title's data folder into the zip `to`, whole or not at all."""
     files = _files(folder)
-    if not any(name.parts[0] == NEEDED for name, _ in files):
+    if not _holds_save(files):
         raise SaveError(f"There is no save in {folder}.")
     to.parent.mkdir(parents=True, exist_ok=True)
     part = to.with_name(to.name + ".part")
