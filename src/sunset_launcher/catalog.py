@@ -719,6 +719,43 @@ GIMZZY_PACKAGE_RECIPES = {
     for host, recipe in LARP_PACKAGE_RECIPES.items()
 }
 
+
+# RicerBoy's larp-dilih (DropItLikeItsHot): CNF's larp with the DILIH work ported in. Its repository leaves the
+# replacement shaders out, so it is taken as its release zip (Larp-dilih-<version>.zip, one top folder named
+# larp-dilih-<build>), which has them compiled in bin\shader-replace and controls.ini in the folder above larp.exe,
+# where larp-dilih finds both. Its launch.ps1 sets what CNF's does; under Proton it gets CNF's Linux settings.
+DILIH_PACKAGE_RECIPES = {
+    host: replace(
+        recipe,
+        **(dict(launch_note="Linux runs through Proton with the settings of CNF's larp Linux script, as larp-dilih "
+                            "has none of its own.") if host == "linux" else {}),
+    )
+    for host, recipe in LARP_PACKAGE_RECIPES.items()
+}
+
+# Androtim's MiniXS: a larp fork for the lowest VRAM and RAM use, on NVIDIA and AMD cards. Its program is
+# MiniXS.exe, with its replacement shaders compiled into it; `MiniXS run` takes larp's arguments. Without a D3D12
+# folder beside it, it uses Windows' own Direct3D 12 (`MiniXS get-d3d12` fetches the Agility SDK's).
+MINIXS_REPOSITORY = "https://github.com/Androtim/MiniXS"
+MINIXS_REQUIREMENTS = ("An NVIDIA or AMD card with a current driver.",)
+MINIXS_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(Step((*recipe.steps[0].command, "--bin", "MiniXS"), "Build MiniXS" + (" for Windows" if host == "windows" else "")),),
+        artifact=recipe.artifact.replace("larp.exe", "MiniXS.exe"),
+        launch_paths=(("LARP_DATA_DIR", "data"),),
+        requirements=(
+            *recipe.requirements[:1],
+            *(("Its replacement shaders are compiled into MiniXS.exe with DXC: put dxc on the PATH or name it in DXC.",)
+              if host == "linux" else
+              ("`MiniXS.exe get-d3d12` puts Microsoft's Agility SDK beside it; without it, Windows' own Direct3D 12 "
+               "is used.",)),
+            *MINIXS_REQUIREMENTS,
+        ),
+    )
+    for host, recipe in LARP_SOURCE_RECIPES.items()
+}
+
 PROJECTS = (
     Project(
         key="nvidia",
@@ -842,6 +879,29 @@ PROJECTS = (
         bundle="GimzzyLarpV4",
         bundle_name="Gimzzy",
         bundle_marker="bin/larp.exe",
+    ),
+    Project(
+        key="dilih_package",
+        name="larp-dilih (prebuilt)",
+        description="RicerBoy's larp-dilih (DropItLikeItsHot), CNF's larp with DILIH's fixes, imported from its release zip.",
+        repository="",
+        setup_url="",
+        recipes=DILIH_PACKAGE_RECIPES,
+        game_input="file",
+        accent="#ff7b39",
+        bundle="larp-dilih",
+        bundle_name="larp-dilih",
+        bundle_marker="bin/larp.exe",
+    ),
+    Project(
+        key="minixs",
+        name="MiniXS",
+        description="larp fork tuned for the lowest VRAM and RAM use on 8–16 GB NVIDIA and AMD cards.",
+        repository=MINIXS_REPOSITORY,
+        setup_url=f"{MINIXS_REPOSITORY}#building-from-source",
+        recipes=MINIXS_RECIPES,
+        game_input="file",
+        accent="#4cc9f0",
     ),
     Project(
         key="whiplash_nvidia",

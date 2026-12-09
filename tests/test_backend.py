@@ -45,7 +45,7 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
                 ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton",
-                 "proton", "proton"],
+                 "proton", "proton", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -53,6 +53,7 @@ class RecipeTests(unittest.TestCase):
                 {"nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "gimzzy": "native", "gimzzy_package": "native",
+                 "dilih_package": "native", "minixs": "native",
                  "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -159,7 +160,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(modes["razda4a"], {("series-s", "series-x")})  # Its launchers start Series S
         for key in ("nvidia", "nvidia_rt", "tuff", "miranda", "whiplash_nvidia"):
             self.assertEqual(modes[key], {()}, key)  # The in-game F1 menu's saved console wins over `play`'s
-        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package"):
+        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "minixs"):
             self.assertEqual(modes[key], {("series-x", "series-s")}, key)
 
     def test_launch_arguments_go_where_each_layer_reads_them(self):
@@ -180,8 +181,9 @@ class RecipeTests(unittest.TestCase):
             "cnf_package": ["layer.exe", "run", "Game.exe", "--execute", "--console", "series-s", "--flag", "value", "--",
                             "-skipToIIS"],
         }
-        # Gimzzy's larp runs as CNF's does.
-        expected["gimzzy"] = expected["gimzzy_package"] = expected["cnf"]
+        # Gimzzy's larp, larp-dilih and MiniXS (its `run`) run as CNF's larp does.
+        for key in ("gimzzy", "gimzzy_package", "dilih_package", "minixs"):
+            expected[key] = expected["cnf"]
         for project in PROJECTS:
             for host, recipe in project.recipes.items():
                 with self.subTest(project=project.name, host=host):
@@ -527,6 +529,39 @@ class LibraryTests(unittest.TestCase):
             # Gimzzy's larp does not read these two of CNF's switches.
             self.assertFalse({"LARP_DSTORAGE_WORKERS", "LARP_DSTORAGE_STAGING_MB"} & set(linux))
             self.assertNotIn("LARP_PIPELINE_BLOBS", project.recipes["linux"].launch_note)
+
+    def test_larp_dilih_imports_its_release_zip_and_minixs_builds_its_own_program(self):
+        from sunset_launcher.catalog import launch_settings
+
+        # Larp-dilih-<version>.zip holds one folder named for its build, with controls.ini above bin\larp.exe.
+        package = self.root / "Downloads" / "Larp-dilih-1.2.4.2" / "larp-dilih-5bce028d6"
+        (package / "bin" / "shader-replace").mkdir(parents=True)
+        (package / "bin" / "larp.exe").write_bytes(b"MZ built by DILIH")
+        (package / "controls.ini").touch()
+        dilih = next(project for project in PROJECTS if project.key == "dilih_package")
+        self.assertEqual(self.library.bundle_root(dilih, package), package)
+        runner = Runner(self.output.append)
+        self.assertTrue(self.library.import_bundle(dilih, package, runner))
+        self.library.build(dilih, False, runner)
+        with patch.object(sys, "platform", "win32"), patch.object(runner, "run") as run:
+            self.library.launch(dilih, str(self.game), None, runner)
+            command, env = run.call_args.args[0], run.call_args.kwargs["env"]
+        self.assertEqual(command[0], str(self.library.source(dilih) / "bin" / "larp.exe"))
+        self.assertEqual(env["LARP_FSR_PATH"], str(self.library.source(dilih) / "bin" / "fsr"))
+        linux = dict(launch_settings(dilih.recipes["linux"], "nvidia"))
+        self.assertEqual(linux["VKD3D_CONFIG"], "pipeline_library_app_cache")
+        self.assertNotIn("LARP_PIPELINE_BLOBS", dilih.recipes["linux"].launch_note)
+
+        minixs = next(project for project in PROJECTS if project.key == "minixs")
+        self.assertEqual(minixs.repository, "https://github.com/Androtim/MiniXS")
+        for host, artifact in (("linux", "target/x86_64-pc-windows-msvc/release/MiniXS.exe"),
+                               ("windows", "target/release/MiniXS.exe")):
+            recipe = minixs.recipes[host]
+            self.assertEqual(recipe.artifact, artifact)
+            self.assertEqual(recipe.steps[0].command[-4:], ("-p", "larp", "--bin", "MiniXS"))
+            # Its replacement shaders are in the program: no folder is named for them.
+            self.assertEqual(recipe.launch_paths, (("LARP_DATA_DIR", "data"),))
+            self.assertTrue(recipe.needs_dxc)
 
     def test_clone_build_update_and_launch(self):
         first = self.git(self.origin, "rev-parse", "HEAD")
