@@ -20,14 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Lock, Timer
 
-from . import downloads, saves
+from . import downloads, releases, saves
 from .packages import describe_missing
 from .catalog import Project, Recipe, all_projects, launch_settings
 from .proton import ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch
 from .shader_cache import (
     cache_files, cache_usage, configure_gpu_cache, configure_shader_cache, remove_cache_file, remove_empty_blob_folders,
 )
-from .sysinfo import gpu_vendor, process_tree, suspend_processes
+from .sysinfo import card_vendor, gpu_vendor, process_tree, suspend_processes
 from .winsetup import detect as detect_build_tools
 from .winsetup import missing as missing_build_tools
 from .winsetup import with_tool_folders
@@ -656,6 +656,10 @@ class Library:
         built = self.revision(project)
         if built is None:
             raise OperationError("Build this project before checking for updates.")
+        if project.release is not None:
+            asset = self._latest_release(project)
+            installed = self.release_tag(project)
+            return UpdateCheck(asset.tag, "Up to date" if installed == asset.tag else "Update available")
         if project.bundle:
             raise OperationError(f"{project.name} has no upstream to check. Import a newer {project.bundle_name} zip instead.")
         source = self.source(project)
@@ -866,6 +870,63 @@ class Library:
                 f"{folder} has no {project.bundle} folder with {project.bundle_marker} in it. Choose the folder the "
                 f"{project.bundle_name} zip was extracted to."
             )
+        changed = self._import_root(project, root, runner, f"the {project.bundle_name} zip")
+        # A zip chosen by hand is no release the launcher knows of.
+        self._release_record(project).unlink(missing_ok=True)
+        return changed
+
+    def _release_record(self, project: Project) -> Path:
+        return self.project_dir(project) / "release.json"
+
+    def release_tag(self, project: Project) -> str:
+        """The release the layer's checkout was downloaded from; "" when it was imported by hand or is not there."""
+        try:
+            info = json.loads(self._release_record(project).read_text(encoding="utf-8"))
+            return str(info["tag"]) if isinstance(info, dict) and (self.source(project) / ".git").exists() else ""
+        except (OSError, ValueError, KeyError):
+            return ""
+
+    def _latest_release(self, project: Project) -> releases.Asset:
+        assert project.release is not None
+        try:
+            return releases.latest(project.release, card_vendor())
+        except releases.ReleaseError as error:
+            raise OperationError(str(error)) from error
+
+    def download_release(self, project: Project, runner: Runner) -> bool:
+        """Download the layer's newest release and import its folder, unless the checkout already holds it.
+        False: it already did."""
+        assert project.release is not None
+        runner.output(f"Looking up {project.release.repository}'s newest release…\n")
+        asset = self._latest_release(project)
+        runner.output(f"Newest: {asset.title} ({asset.tag}{', pre-release' if asset.prerelease else ''}), {asset.name}.\n")
+        if self.release_tag(project) == asset.tag:
+            runner.output("The checkout already holds it.\n")
+            return False
+        work = self.project_dir(project)
+        work.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".release-", dir=work) as folder:
+            try:
+                path = releases.download(asset, Path(folder) / "zip", runner.output, runner.check_cancelled)
+                runner.output("Unpacking…\n")
+                unpacked = Path(folder) / "unpacked"
+                unpacked.mkdir()
+                releases.unpack(path, unpacked)
+                path.unlink()
+            except releases.ReleaseError as error:
+                raise OperationError(str(error)) from error
+            root = releases.layer_root(unpacked, project.bundle_marker)
+            if root is None:
+                raise OperationError(f"{asset.name} has no one folder with {project.bundle_marker} in it. The release's "
+                                     "layout may have changed.")
+            changed = self._import_root(project, root, runner, f"{asset.name} ({asset.tag})")
+        temporary = self._release_record(project).with_suffix(".tmp")
+        temporary.write_text(json.dumps({"tag": asset.tag, "asset": asset.name, "sha256": asset.sha256}), encoding="utf-8")
+        temporary.replace(self._release_record(project))
+        return changed
+
+    def _import_root(self, project: Project, root: Path, runner: Runner, origin: str) -> bool:
+        """Mirror a layer's folder into its checkout and commit it. False: nothing changed."""
         env = {**self._build_environment(), "GIT_TERMINAL_PROMPT": "0"}
         if not shutil.which("git", path=host_environment(env).get("PATH")):
             raise SetupRequired(f"Git is needed to import {project.name}. " + describe_missing(["git"]))
@@ -876,7 +937,7 @@ class Library:
         def git(*args: str, capture: bool = False) -> str:
             return runner.run(("git", *args), source, env=env, capture=capture)
 
-        runner.output(f"Importing {project.name} from {root}…\n")
+        runner.output(f"Importing {project.name} from {origin}…\n")
         source.mkdir(parents=True, exist_ok=True)
         if not (source / ".git").exists():
             git("init", "--quiet")
@@ -891,13 +952,15 @@ class Library:
             return False
         git(
             "-c", "user.name=Sunset Launcher", "-c", "user.email=sunset-launcher@localhost", "-c", "commit.gpgsign=false",
-            "commit", "--quiet", "--no-verify", "-m", f"Import {project.bundle} from the {project.bundle_name} zip",
+            "commit", "--quiet", "--no-verify", "-m", f"Import {project.bundle} from {origin}",
         )
         return True
 
     def build(self, project: Project, update: bool, runner: Runner) -> str:
         recipe = self._require_recipe(project)
         source = self.source(project)
+        if project.release is not None and (update or not (source / ".git").exists()):
+            self.download_release(project, runner)
         if project.bundle:
             # Nothing to fetch: a newer zip is imported first, then built like a first build.
             update = False
@@ -1018,6 +1081,8 @@ class Library:
         if project.bundle:
             if bundle_folder is not None:
                 self.import_bundle(project, bundle_folder, runner)
+            elif project.release is not None and not (source / ".git").exists():
+                self.download_release(project, runner)
             elif not (source / ".git").exists():
                 raise SetupRequired(f"Choose Install and select the folder the {project.bundle_name} zip was extracted to.")
         elif not source.exists():

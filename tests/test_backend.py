@@ -45,7 +45,7 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
                 ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton",
-                 "proton", "proton", "proton", "proton"],
+                 "proton", "proton", "proton", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -53,7 +53,7 @@ class RecipeTests(unittest.TestCase):
                 {"nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "gimzzy": "native", "gimzzy_package": "native",
-                 "dilih_package": "native", "minixs": "native",
+                 "dilih_package": "native", "neo_package": "native", "minixs": "native",
                  "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -160,7 +160,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(modes["razda4a"], {("series-s", "series-x")})  # Its launchers start Series S
         for key in ("nvidia", "nvidia_rt", "tuff", "miranda", "whiplash_nvidia"):
             self.assertEqual(modes[key], {()}, key)  # The in-game F1 menu's saved console wins over `play`'s
-        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "minixs"):
+        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs"):
             self.assertEqual(modes[key], {("series-x", "series-s")}, key)
 
     def test_launch_arguments_go_where_each_layer_reads_them(self):
@@ -182,7 +182,7 @@ class RecipeTests(unittest.TestCase):
                             "-skipToIIS"],
         }
         # Gimzzy's larp, larp-dilih and MiniXS (its `run`) run as CNF's larp does.
-        for key in ("gimzzy", "gimzzy_package", "dilih_package", "minixs"):
+        for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs"):
             expected[key] = expected["cnf"]
         for project in PROJECTS:
             for host, recipe in project.recipes.items():

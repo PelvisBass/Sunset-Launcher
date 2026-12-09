@@ -96,7 +96,7 @@ class InstallReview(_Window):
         warned = False
         for project, revision, findings in entries:
             self.body.addWidget(_heading(project.name))
-            where = project.repository or f"the {project.bundle_name or project.name} zip"
+            where = project.page or f"the {project.bundle_name or project.name} zip"
             self.body.addWidget(label(" · ".join(filter(None, (where, revision[:10] and f"commit {revision[:10]}"))),
                                       "rowDetail", wrap=True))
             warned = add_findings(self.body, findings) or warned

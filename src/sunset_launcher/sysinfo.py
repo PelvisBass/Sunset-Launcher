@@ -182,3 +182,32 @@ def gpu_vendor(drm: Path = Path("/sys/class/drm")) -> str:
     except OSError:
         return ""
     return next((name for name in ("nvidia", "amd") if name in found), "")
+
+
+# Windows' class of display adapters, whose numbered keys hold each installed card's driver and its PCI ids.
+DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+
+
+def card_vendor() -> str:
+    """"nvidia" or "amd" for the graphics cards installed, on Linux and on Windows (NVIDIA first, as gpu_vendor);
+    "" when neither is found. It picks the zip a layer's release has for the card."""
+    if not sys.platform.startswith("win"):
+        return gpu_vendor()
+    found = set()
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, DISPLAY_CLASS) as adapters:
+            index = 0
+            while True:
+                try:
+                    name = winreg.EnumKey(adapters, index)
+                except OSError:
+                    break
+                index += 1
+                with suppress(OSError), winreg.OpenKey(adapters, name) as adapter:
+                    device = str(winreg.QueryValueEx(adapter, "MatchingDeviceId")[0]).lower()
+                    found.update(vendor for code, vendor in (("ven_10de", "nvidia"), ("ven_1002", "amd")) if code in device)
+    except (ImportError, OSError):
+        return ""
+    return next((name for name in ("nvidia", "amd") if name in found), "")

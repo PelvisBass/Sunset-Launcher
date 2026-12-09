@@ -563,7 +563,15 @@ class ProjectList(QWidget):
 
 
 def _no_repository(project: Project) -> str:
-    return "" if project.repository else f"{project.bundle_name or project.name} has no public repository: it comes as a zip."
+    if project.repository:
+        return ""
+    if project.release is not None:
+        return f"{project.name} comes from its team's GitHub releases."
+    return f"{project.bundle_name or project.name} has no public repository: it comes as a zip."
+
+
+def _upstream_text(project: Project, revision: str) -> str:
+    return f"Newest release {revision}" if project.release is not None else f"Upstream commit {revision}"
 
 
 class Job(QObject):
@@ -706,7 +714,7 @@ class Job(QObject):
                             self.changes.emit(project.key, (changes, findings))
                         elif self.action == "check":
                             check = self.library.check_update(project, self.runner)
-                            output(f"{check.status}. Upstream commit {check.revision}.\n")
+                            output(f"{check.status}. {_upstream_text(project, check.revision)}.\n")
                         elif self.action == "warm":
                             self._warm(project, output)
                         elif self.action == "launch":
@@ -761,7 +769,7 @@ class Job(QObject):
                         output(f"Error: {error}\n")
                     else:
                         if self.action == "check":
-                            self.update_check.emit(project.key, check.status, f"Upstream commit {check.revision}")
+                            self.update_check.emit(project.key, check.status, _upstream_text(project, check.revision))
                             self.state.emit(project.key, check.status)
                         elif not shader_job:
                             self.state.emit(project.key, "Not built" if self.action == "delete" else "Ready")
@@ -1072,7 +1080,7 @@ class MainWindow(QMainWindow):
         sources = QHBoxLayout()
         sources.setSpacing(2)
         self.repository = button("Repository ↗", quiet=True)
-        self.repository.clicked.connect(lambda: open_url(QUrl(self.selected.repository)))
+        self.repository.clicked.connect(lambda: open_url(QUrl(self.selected.page)))
         setup = button("Build setup", quiet=True)
         setup.clicked.connect(lambda: self._show_setup(self.selected))
         self.checkout = button("Build folder", quiet=True)
@@ -1239,7 +1247,7 @@ class MainWindow(QMainWindow):
             card = InstallCard(project, self._runtime_name(project))
             card.install.clicked.connect(lambda checked=False, item=project: self._install(item))
             card.requirements.clicked.connect(lambda checked=False, item=project: self._show_setup(item))
-            card.repository.clicked.connect(lambda checked=False, item=project: open_url(QUrl(item.repository)))
+            card.repository.clicked.connect(lambda checked=False, item=project: open_url(QUrl(item.page)))
             self.install_cards[project.key] = card
             layout.addWidget(card)
         self.all_installed = label("Every available layer is installed. Delete a build to move it back here.", "muted", wrap=True)
@@ -1668,7 +1676,7 @@ class MainWindow(QMainWindow):
         note = "\n\n".join(filter(None, (project.upstream_unavailable, recipe.launch_note if recipe else "")))
         self.note.setText(note)
         self.note.setVisible(bool(note))
-        self.repository.setEnabled(bool(project.repository) and not project.upstream_unavailable)
+        self.repository.setEnabled(bool(project.page) and not project.upstream_unavailable)
         self.repository.setToolTip(project.upstream_unavailable or _no_repository(project))
         self.preset.setVisible(recipe is not None and bool(launch_settings(recipe, gpu_vendor())))
         self.edit_recipe.setVisible(project.custom)
@@ -1739,7 +1747,8 @@ class MainWindow(QMainWindow):
             update_detail = f"Built commit {revision}\n{detail}" if revision and detail else detail
             self.rows[project.key].update_status(status, self._runtime_name(project), update_detail)
         revision = self.library.revision(self.selected)
-        self.revision.setText(f"Commit {revision[:7]}" if revision else "")
+        tag = self.library.release_tag(self.selected) if revision and self.selected.release is not None else ""
+        self.revision.setText(f"Release {tag}" if tag else f"Commit {revision[:7]}" if revision else "")
         _, detail = self.update_checks.get(self.selected.key, ("", ""))
         self.revision.setToolTip(f"Built commit {revision}\n{detail}".rstrip() if revision else "")
         self.checkout.setEnabled(self.library.source(self.selected).is_dir())
@@ -1768,10 +1777,12 @@ class MainWindow(QMainWindow):
             card.status.setText(status)
             card.install.setText("Retry" if state in {"Failed", "Needs setup", "Stopped"} or has_checkout else "Install")
             card.install.setToolTip(project.upstream_unavailable or (
+                f"Download {project.name}'s newest release from GitHub and set it up."
+                if project.release is not None else
                 f"Choose the folder the {project.bundle_name} zip was extracted to, then build its layers."
                 if project.bundle else "Clone the upstream source and build it."
             ))
-            card.repository.setEnabled(bool(project.repository) and not project.upstream_unavailable)
+            card.repository.setEnabled(bool(project.page) and not project.upstream_unavailable)
             card.repository.setToolTip(_no_repository(project))
         self.all_installed.setVisible(all(card.isHidden() for card in self.install_cards.values()))
 
@@ -1806,7 +1817,7 @@ class MainWindow(QMainWindow):
         self._update_warm_card()
 
     def _update_selected(self):
-        if self.selected.bundle:
+        if self.selected.bundle and self.selected.release is None:
             self._install(self.selected)
         else:
             self._start((self.selected,), "update")
@@ -1833,7 +1844,7 @@ class MainWindow(QMainWindow):
     def _install(self, project: Project):
         bundle_folder = None
         projects = (project,)
-        if project.bundle:
+        if project.bundle and project.release is None:
             bundle_folder = self._choose_bundle(project)
             if bundle_folder is None:
                 return
@@ -2138,10 +2149,13 @@ class MainWindow(QMainWindow):
         self.update.setEnabled(can_start_job and recipe is not None and not upstream_unavailable and has_checkout)
         self.see_changes.setVisible(not self.selected.bundle)
         self.see_changes.setEnabled(can_start_job and recipe is not None and not upstream_unavailable and has_checkout)
-        self.update.setText("Import newer zip && build" if self.selected.bundle else "Update && build")
+        by_hand = self.selected.bundle and self.selected.release is None
+        self.update.setText("Import newer zip && build" if by_hand else "Update && build")
         self.update.setToolTip(upstream_unavailable or (
+            "Download the newest release from GitHub if it is newer, import it, then set it up."
+            if self.selected.release is not None else
             f"Choose the folder a newer {self.selected.bundle_name} zip was extracted to, import it, then compile."
-            if self.selected.bundle else "Fetch upstream changes, fast-forward the checkout, then compile."
+            if by_hand else "Fetch upstream changes, fast-forward the checkout, then compile."
         ))
         self.delete.setEnabled(can_start_job and recipe is not None and self.library.has_build_record(self.selected))
         cache_supported = recipe is not None and recipe.shader_cache is not None
@@ -2237,9 +2251,10 @@ class MainWindow(QMainWindow):
         self.settings.sync()
 
     def _updatable_projects(self) -> tuple[Project, ...]:
-        # A bundle has no upstream to fetch or check: a newer zip is chosen with its own Update.
+        # A bundle chosen by hand has no upstream to fetch or check: a newer zip is chosen with its own Update.
         return tuple(
-            project for project in self._installed_projects() if not project.upstream_unavailable and not project.bundle
+            project for project in self._installed_projects()
+            if not project.upstream_unavailable and (not project.bundle or project.release is not None)
         )
 
     def _built_projects(self) -> tuple[Project, ...]:

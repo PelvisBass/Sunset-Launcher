@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from .releases import ReleaseSource
+
 # Logical processors: some upstream launchers tune by them.
 _CPUS = os.cpu_count() or 0
 
@@ -123,6 +125,13 @@ class Project:
     bundle_marker: str = "Cargo.toml"
     # Added by the user from its address on the Custom page, and saved in the data folder.
     custom: bool = False
+    # A bundle its team publishes as GitHub releases: Install and Update download the newest one and import it.
+    release: ReleaseSource | None = None
+
+    @property
+    def page(self) -> str:
+        """Where the layer comes from, to open: its repository, else its releases."""
+        return self.repository or (self.release.page if self.release else "")
 
 
 # Victory accepts its flags anywhere and passes arguments after -- to the title.
@@ -733,6 +742,33 @@ DILIH_PACKAGE_RECIPES = {
     for host, recipe in LARP_PACKAGE_RECIPES.items()
 }
 
+# The GitHub releases the prebuilt layers come from, the zip for the graphics card in use first: larp's team
+# publishes one Windows zip for NVIDIA (larp-v<version>-windows-FULL.zip) and one of its AMD line, DILIH one zip.
+LARP_RELEASES = ReleaseSource("larpcity/larp", (
+    ("nvidia", r"^larp-v[^/]*-windows-FULL\.zip$"), ("amd", r"^larp-v[^/]*-amd-windows-amd-FULL\.zip$"),
+))
+DILIH_RELEASES = ReleaseSource("RicerBoy/DropItLikeItsHot", (("", r"^Larp-dilih-[^/]*\.zip$"),))
+# LarpCity Neo: larp's team's C++ edition, published while it is rewritten, Windows only. Its build needs MSVC and
+# its own README puts a built larp.exe into a release zip, so it comes as its release (one zip for NVIDIA and one
+# for AMD, top folder LarpNeo). Every Neo release is a test. Its larp.exe takes larp's run arguments and reads
+# LARP_DATA_DIR, LARP_CACHE_DIR, LARP_DLSS_PATH and LARP_FSR_PATH; its launch.ps1 adds the switches below.
+NEO_RELEASES = ReleaseSource("larpcity/larpcity-neo", (
+    ("nvidia", r"-windows-nvidia-FULL\.zip$"), ("amd", r"-windows-amd-FULL\.zip$"),
+), prereleases=True)
+NEO_ENV = (
+    ("LARP_FRAME_RATE", "60"), ("LARP_PRELOAD_THREADS", "high"), ("LARP_ASYNC_PIPELINES", "1"),
+    ("LARP_DS_TRIGGERS", "1"), ("LARP_PROMPTS", "auto"), ("LARP_TRAINER", "1"),
+)
+NEO_PACKAGE_RECIPES = {
+    "linux": replace(
+        LARP_PACKAGE_RECIPES["linux"],
+        launch_note="LarpCity Neo is Windows only and untested under Proton: it starts with the settings of CNF's larp "
+                    "Linux script and Neo's own.",
+        launch_env=(*((key, value) for key, value in LARP_LINUX["launch_env"] if key != "LARP_FRAME_RATE"), *NEO_ENV),
+    ),
+    "windows": replace(LARP_PACKAGE_RECIPES["windows"], launch_env=NEO_ENV),
+}
+
 # Androtim's MiniXS: a larp fork for the lowest VRAM and RAM use, on NVIDIA and AMD cards. Its program is
 # MiniXS.exe, with its replacement shaders compiled into it; `MiniXS run` takes larp's arguments. Without a D3D12
 # folder beside it, it uses Windows' own Direct3D 12 (`MiniXS get-d3d12` fetches the Agility SDK's).
@@ -844,9 +880,10 @@ PROJECTS = (
     Project(
         key="cnf_package",
         name="CNF (larp, prebuilt)",
-        description="CNF's larp as its team built it, imported from larp.zip: nothing to compile.",
+        description="CNF's larp as its team built it, downloaded from its GitHub releases: nothing to compile.",
         repository="",
         setup_url="",
+        release=LARP_RELEASES,
         recipes=LARP_PACKAGE_RECIPES,
         game_input="file",
         accent="#d9a62e",
@@ -883,14 +920,29 @@ PROJECTS = (
     Project(
         key="dilih_package",
         name="larp-dilih (prebuilt)",
-        description="RicerBoy's larp-dilih (DropItLikeItsHot), CNF's larp with DILIH's fixes, imported from its release zip.",
+        description="RicerBoy's larp-dilih (DropItLikeItsHot), CNF's larp with DILIH's fixes, downloaded from its releases.",
         repository="",
         setup_url="",
+        release=DILIH_RELEASES,
         recipes=DILIH_PACKAGE_RECIPES,
         game_input="file",
         accent="#ff7b39",
         bundle="larp-dilih",
         bundle_name="larp-dilih",
+        bundle_marker="bin/larp.exe",
+    ),
+    Project(
+        key="neo_package",
+        name="LarpCity Neo (prebuilt)",
+        description="larp's team's experimental C++ edition of larp, downloaded from its test releases.",
+        repository="",
+        setup_url="",
+        release=NEO_RELEASES,
+        recipes=NEO_PACKAGE_RECIPES,
+        game_input="file",
+        accent="#7bd389",
+        bundle="LarpNeo",
+        bundle_name="LarpCity Neo",
         bundle_marker="bin/larp.exe",
     ),
     Project(
