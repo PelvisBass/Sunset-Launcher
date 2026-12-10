@@ -45,7 +45,7 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
                 ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton",
-                 "proton", "proton", "proton", "proton", "proton", "proton"],
+                 "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -53,7 +53,7 @@ class RecipeTests(unittest.TestCase):
                 {"nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "gimzzy": "native", "gimzzy_package": "native",
-                 "dilih_package": "native", "neo_package": "native", "minixs": "native", "vodka": "native",
+                 "dilih_package": "native", "neo_package": "native", "minixs": "native", "vodka": "native", "mythical": None, "nativ64": None,
                  "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -184,6 +184,8 @@ class RecipeTests(unittest.TestCase):
         # Gimzzy's larp, larp-dilih and MiniXS (its `run`) run as CNF's larp does.
         for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka"):
             expected[key] = expected["cnf"]
+        expected["mythical"] = ["env", "GAME_DIR=Games", "CONSOLE=series-s", "bash", "start.sh", "--flag", "value"]
+        expected["nativ64"] = ["bash", "run.sh", "--flag", "value"]
         for project in PROJECTS:
             for host, recipe in project.recipes.items():
                 with self.subTest(project=project.name, host=host):

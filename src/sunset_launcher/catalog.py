@@ -521,6 +521,65 @@ XMEM_NVIDIA_RECIPES = {
 }
 
 
+# mythical - larp: cnf's larp with Linux tooling of its own, on Radicle (git over HTTPS from a seed node). Its
+# build.sh cross-builds larp.exe and fetches what it needs, each download pinned by SHA-256; without a terminal it
+# declines every licence, so the step accepts them. start.sh runs larp through a Proton it finds with the patched
+# vkd3d-proton DLLs the repository ships, in its own prefix, without network; data, cache and logs stay in the
+# checkout. Settings are its environment variables or options.ini there.
+MYTHICAL_REPOSITORY = "https://iris.radicle.network/z2tadPKSM3uTodtWFW6Fxwco7aksS.git"
+MYTHICAL_PAGE = "https://radicle.network/nodes/iris.radicle.network/rad%3Az2tadPKSM3uTodtWFW6Fxwco7aksS"
+MYTHICAL_RECIPES = {
+    "linux": Recipe(
+        dependencies=("bash", "cargo", "rustup", "clang-cl", "lld-link", "llvm-lib", "curl", "tar", "sha256sum",
+                      "unshare"),
+        steps=(Step(("env", "XWIN_ACCEPT_LICENSE=1", "D3DCOMPILER_ACCEPT_LICENSE=1", "FSR_ACCEPT_LICENSE=1",
+                     "DLSS_ACCEPT_LICENSE=1", "STREAMLINE_ACCEPT_LICENSE=1", "bash", "build.sh"),
+                    "Build larp.exe and fetch its files (build.sh)"),),
+        artifact="target/x86_64-pc-windows-msvc/release/larp.exe",
+        command=("env", "GAME_DIR={game_dir}", "CONSOLE={console_mode}", "bash", "start.sh", "{options}"),
+        runtime="managed",
+        requirements=(
+            "Install Rust with rustup and LLVM (clang-cl, lld-link, llvm-lib), with curl, tar and unshare. The source "
+            "selects its own Rust toolchain.",
+            "build.sh fetches the Windows SDK with xwin, a native d3dcompiler_47.dll, and AMD's FSR and NVIDIA's DLSS "
+            "and Streamline files, accepting their licences, each checked against a pinned SHA-256.",
+            "It runs through a Steam Proton it finds (Proton-CachyOS, GE-Proton or Steam's) with 64-bit DXVK.",
+        ),
+        launch_note="Runs mythical's start.sh: its own Proton prefix, data, cache and logs stay in the build folder. "
+                    "Its settings go in Launch options as start.sh flags (such as --gamescope) or in its options.ini.",
+        options_hint="e.g. --gamescope · --safe · start.sh's flags",
+        rust_target="x86_64-pc-windows-msvc",
+        saves_dir="{repo}/data",
+        console_modes=("series-x", "series-s"),
+    ),
+}
+
+# Panzanella's nativ64: a native Linux port. The title's own x86-64 code runs as a Linux process, with larp
+# turning its Direct3D 12 into Vulkan through a patched vkd3d-proton; no Wine or Proton. build.sh builds it all,
+# pinned, into build/stage, the release's layout. Its own launcher picks the card, the profiles and the game
+# folder (from ~/.config/nativ64-launcher/config.toml) and prepares the shaders, so Launch opens that launcher.
+NATIV64_REPOSITORY = "https://git.gtahub.st/Panzanella/linux-native"
+NATIV64_RECIPES = {
+    "linux": Recipe(
+        dependencies=("bash", "cargo", "rustup", "cc", "c++", "meson", "ninja", "cmake", "glslangValidator", "widl",
+                      "git", "curl", "python3"),
+        steps=(Step(("bash", "build.sh"), "Build nativ64, vkd3d-proton and its launcher (build.sh)"),),
+        artifact="build/stage/run.sh",
+        command=("bash", "run.sh", "{options}"),
+        runtime="managed",
+        requirements=(
+            "Install Rust with rustup, a C and C++ compiler, meson, ninja, cmake, glslang, widl (Arch: wine), the "
+            "Vulkan and zlib headers, git, curl, Python 3.11 and binutils. `./build.sh check` in the build folder "
+            "names what is missing.",
+            "An NVIDIA or AMD card with a current Vulkan driver.",
+        ),
+        launch_note="Launch opens nativ64's own launcher. Set the game folder (the one with MicrosoftGame.config) in "
+                    "~/.config/nativ64-launcher/config.toml as game_dir = \"…\", choose your card and a profile on "
+                    "Settings, optionally press Prepare, then Play.",
+        options_hint="run.sh's options",
+    ),
+}
+
 MIRANDA_REPOSITORY = "https://github.com/OBERON-gg/miranda"
 # A VIctory-NVIDIA fork with its history kept, at work on picture faults and memory. Its `play` takes the same
 # options as VIctory-NVIDIA's (no FSR 4) and sets most of its launcher's switches itself. What only its script
@@ -1000,6 +1059,26 @@ PROJECTS = (
         recipes=VODKA_RECIPES,
         game_input="file",
         accent="#e0e7ff",
+    ),
+    Project(
+        key="mythical",
+        name="mythical - larp",
+        description="cnf's larp with Linux tooling of its own: Proton launcher, patched vkd3d-proton, HDR, DualSense.",
+        repository=MYTHICAL_REPOSITORY,
+        setup_url=MYTHICAL_PAGE,
+        recipes=MYTHICAL_RECIPES,
+        game_input="either",
+        accent="#b388ff",
+    ),
+    Project(
+        key="nativ64",
+        name="nativ64 (Linux native)",
+        description="Panzanella's native Linux port: the title runs as a Linux process, without Wine or Proton.",
+        repository=NATIV64_REPOSITORY,
+        setup_url=f"{NATIV64_REPOSITORY}#build-from-source",
+        recipes=NATIV64_RECIPES,
+        game_input="either",
+        accent="#ffd166",
     ),
     Project(
         key="whiplash_nvidia",
