@@ -32,6 +32,9 @@ class Recipe:
     rust_target: str = ""
     needs_dxc: bool = False
     needs_xwin_sdk: bool = False
+    # Flags clang-cl adds to every C and C++ file of a cross-build (through CL): code written for Microsoft's
+    # compiler may use instructions that compiler allows without asking, which clang wants turned on.
+    cross_c_flags: tuple[str, ...] = ()
     companion_outputs: tuple[str, ...] = ()
     # Folders named to the layer by a variable: under the layer's runtime folder, or "{repo}/..." in its source.
     launch_paths: tuple[tuple[str, str], ...] = ()
@@ -814,6 +817,9 @@ VODKA_RECIPES = {
             *VODKA_REQUIREMENTS,
         ),
         **(dict(
+            # Its Opus build hands the SSE4.1 files to Microsoft's compiler with no flag, as that compiler allows; an
+            # AVX2 processor, which VODKA needs, has SSE4.1.
+            cross_c_flags=("-msse4.1",),
             launch_note="VODKA is Windows only upstream: under Proton it starts with the settings of CNF's larp that it "
                         "reads, and is untested.",
             launch_env=tuple((key, value) for key, value in recipe.launch_env if key != "LARP_DSTORAGE_STAGING_MB"),

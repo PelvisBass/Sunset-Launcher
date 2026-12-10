@@ -578,7 +578,29 @@ class LibraryTests(unittest.TestCase):
         linux = dict(launch_settings(vodka.recipes["linux"], "nvidia"))
         self.assertEqual(linux["VKD3D_CONFIG"], "pipeline_library_app_cache")
         self.assertNotIn("LARP_DSTORAGE_STAGING_MB", linux)
+        self.assertEqual(vodka.recipes["linux"].cross_c_flags, ("-msse4.1",))
+        self.assertEqual(vodka.recipes["windows"].cross_c_flags, ())
         self.assertFalse(any("larp.exe" in text for text in vodka.recipes["windows"].requirements))
+
+    def test_a_cross_build_gets_headers_in_the_case_its_source_names_them(self):
+        sdk = self.root / "xwin"
+        (sdk / "sdk/include/shared").mkdir(parents=True)
+        (sdk / "sdk/include/shared/intsafe.h").write_text("/* sdk */", encoding="utf-8")
+        (sdk / "sdk/include/um").mkdir(parents=True)
+        (sdk / "sdk/include/um/windows.h").touch()
+        vodka = next(project for project in PROJECTS if project.key == "vodka")
+        source = self.library.source(vodka) / "third-party/opus/silk/x86"
+        source.mkdir(parents=True)
+        (source / "NSQ.c").write_text('#include <Intsafe.h>\n#include <windows.h>\n#include "Local.h"\n',
+                                      encoding="utf-8")
+        env = {"XWIN_SDK_ROOT": str(sdk), "INCLUDE": "/elsewhere"}
+        self.library._case_headers(vodka, env, Runner(self.output.append))
+        folder = self.library.project_dir(vodka) / "case-headers"
+        self.assertEqual((folder / "Intsafe.h").read_text(encoding="utf-8"), "#include <intsafe.h>\n")
+        # Names the SDK has as they are, or does not have at all, get nothing.
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["Intsafe.h"])
+        self.assertEqual(env["INCLUDE"], f"{folder};/elsewhere")
+        self.assertIn("Intsafe.h for intsafe.h", "".join(self.output))
 
     def test_clone_build_update_and_launch(self):
         first = self.git(self.origin, "rev-parse", "HEAD")

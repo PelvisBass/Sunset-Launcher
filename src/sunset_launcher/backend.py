@@ -794,6 +794,51 @@ class Library:
             env["PATH"] = os.pathsep.join([*map(str, extra), env.get("PATH", os.defpath)])
         return env
 
+    def _case_headers(self, project: Project, env: dict[str, str], runner: Runner) -> None:
+        """For a cross-build: C and C++ code written on Windows names SDK headers in any case (`<Intsafe.h>` for
+        intsafe.h), which Linux's file names do not forgive. Each such name the checkout includes gets a header of
+        that name in a folder of the layer's own that includes the SDK's, named to clang-cl in INCLUDE."""
+        cache = Path(env.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+        root = Path(env.get("XWIN_SDK_ROOT") or Path(env.get("XWIN_CACHE_DIR", cache / "cargo-xwin")) / "xwin")
+        roots = [root / "crt/include", *(root / "sdk/include").glob("*")]
+        known: dict[str, str] = {}
+        exact: set[str] = set()
+        for folder in roots:
+            if not folder.is_dir():
+                continue
+            for header in folder.rglob("*"):
+                if header.is_file():
+                    name = header.relative_to(folder).as_posix()
+                    exact.add(name)
+                    known.setdefault(name.lower(), name)
+        folder = self.project_dir(project) / "case-headers"
+        shutil.rmtree(folder, ignore_errors=True)
+        if not known:
+            return
+        wanted: set[str] = set()
+        pattern = re.compile(rb'^\s*#\s*include\s*[<"]([^>"]+)[>"]', re.MULTILINE)
+        for current, folders, files in os.walk(self.source(project)):
+            folders[:] = [name for name in folders if name not in (".git", "target", "node_modules")]
+            for name in files:
+                if name.lower().endswith((".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".inl")):
+                    with suppress(OSError):
+                        wanted.update(match.decode("utf-8", "replace").replace("\\", "/")
+                                      for match in pattern.findall((Path(current) / name).read_bytes()))
+        made = []
+        for name in sorted(wanted):
+            if name in exact or ".." in name.split("/") or name.startswith("/"):
+                continue
+            actual = known.get(name.lower())
+            if actual is None:
+                continue
+            shim = folder / name
+            shim.parent.mkdir(parents=True, exist_ok=True)
+            shim.write_text(f"#include <{actual}>\n", encoding="utf-8")
+            made.append(f"{name} for {actual}")
+        if made:
+            runner.output(f"Headers named in another case than the Windows SDK's: {', '.join(made)}.\n")
+            env["INCLUDE"] = ";".join(filter(None, (str(folder), env.get("INCLUDE"))))
+
     def _provide_dxc(self, recipe: Recipe, env: dict[str, str], runner: Runner) -> None:
         """On Windows, name a current dxc in DXC for a build that compiles shaders with it, unless DXC names one
         already. A Windows SDK's own dxc can be too old for the source: before 1.6 it has no HLSL 2021."""
@@ -1023,6 +1068,11 @@ class Library:
                 )
         if (source / ".gitmodules").is_file():
             git("submodule", "update", "--init", "--recursive")
+        if sys.platform == "linux" and any("xwin" in step.command for step in recipe.steps):
+            self._case_headers(project, env, runner)
+            if recipe.cross_c_flags:
+                # CL comes before the command's own arguments; _CL_ would land after cc's `--`, as a file.
+                env["CL"] = " ".join(filter(None, (env.get("CL"), *recipe.cross_c_flags)))
 
         companion_before = {
             name: self._build_file(source / name) for name in recipe.companion_outputs
