@@ -583,6 +583,42 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(vodka.recipes["linux"].cross_c_flags, ("-msse4.1",))
         self.assertEqual(vodka.recipes["windows"].cross_c_flags, ())
         self.assertFalse(any("larp.exe" in text for text in vodka.recipes["windows"].requirements))
+        # As its team's own release builds.
+        self.assertEqual({recipe.rust_flags for recipe in vodka.recipes.values()}, {"-C target-cpu=x86-64-v3"})
+
+    def test_vodkas_frame_rate_cap_is_picked_for_a_launch(self):
+        from sunset_launcher.catalog import frame_rate_start
+        from sunset_launcher.proton import ProtonInstall
+
+        vodka = next(project for project in PROJECTS if project.key == "vodka")
+        # Nothing picked yet: the cap its launch settings hold under Proton, the game's own on Windows.
+        self.assertEqual(frame_rate_start(vodka.recipes["linux"]), "60")
+        self.assertEqual(frame_rate_start(vodka.recipes["windows"]), "")
+        runner = Runner(self.output.append)
+        proton = ProtonInstall("Test Proton", self.root / "proton")
+
+        def launched(**choice):
+            with (
+                patch.object(sys, "platform", "linux"), patch.object(self.library, "revision", return_value="fixture"),
+                patch.object(self.library, "_fetch", return_value=False),
+                patch("sunset_launcher.backend.proton_launch",
+                      side_effect=lambda proton, exe, args, *a, **k: ([str(exe), *args], {})),
+                patch.object(runner, "run") as run,
+            ):
+                self.library.launch(vodka, str(self.game), proton, runner, **choice)
+                return run.call_args.kwargs["env"]
+
+        self.assertEqual(launched()["LARP_FRAME_RATE"], "60")
+        self.assertEqual(launched(frame_rate="40")["LARP_FRAME_RATE"], "40")
+        self.assertEqual(launched(frame_rate="40", display_mode="windowed")["LARP_DISPLAY_MODE"], "windowed")
+        self.assertEqual(launched(frame_rate="40", options="LARP_FRAME_RATE=20")["LARP_FRAME_RATE"], "20")
+        # Game's choice leaves the variable out, so F10's setting applies; the rest of the settings stay.
+        free = launched(frame_rate="")
+        self.assertNotIn("LARP_FRAME_RATE", free)
+        self.assertEqual(free["VKD3D_CONFIG"], "pipeline_library_app_cache")
+        self.assertTrue(free["LARP_LOG_FILE"].replace("\\", "/").endswith("/runtime/last-run.log"))
+        with self.assertRaises(OperationError):
+            launched(frame_rate="144")
 
     def test_a_cross_build_gets_headers_in_the_case_its_source_names_them(self):
         sdk = self.root / "xwin"

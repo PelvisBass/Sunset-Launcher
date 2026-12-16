@@ -253,6 +253,7 @@ class BuildCheckTests(unittest.TestCase):
 # The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
 @patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
 @patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
+@patch.object(MainWindow, "_agree_to_xess_files", lambda self, projects: False)
 # Installing clones and scans the source first; these tests skip the clone and accept the review.
 @patch.object(Library, "prepare_source", lambda library, project, runner, bundle_folder=None: "a" * 40)
 @patch("sunset_launcher.custom.review", lambda source: [])

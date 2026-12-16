@@ -287,6 +287,30 @@ class DesktopTests(unittest.TestCase):
                 finally:
                     window.close()
 
+    def test_the_frame_rate_cap_is_offered_for_vodka_saved_and_sent_with_a_launch(self):
+        with TemporaryDirectory() as directory, patch.object(sys, "platform", "linux"):
+            data = Path(directory)
+            for expected in ("60", ""):
+                window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
+                try:
+                    window.rows["cnf"].click()
+                    self.assertTrue(window.frame_rate_box.isHidden())
+                    window.rows["vodka"].click()
+                    self.assertFalse(window.frame_rate_box.isHidden())
+                    # VODKA's own start, 60, until another is picked.
+                    self.assertEqual(window.frame_rate.currentData(), expected)
+                    free = window.frame_rate.findData("")
+                    window.frame_rate.setCurrentIndex(free)
+                    window.frame_rate.activated.emit(free)
+                    game = data / "game.exe"
+                    game.touch()
+                    window.game.setText(str(game))
+                    with patch.object(window, "_begin_job") as begin:
+                        window._start((window.selected,), "launch")
+                    self.assertEqual(begin.call_args.args[0].frame_rate, "")
+                finally:
+                    window.close()
+
     def test_console_toggle_behaves_like_a_selector(self):
         from sunset_launcher.ui import SegmentedControl
 

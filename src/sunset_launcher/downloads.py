@@ -123,6 +123,26 @@ FIDELITYFX = Archive(
     direct=True,
 )
 
+# Intel's XeSS (upscaling and frame generation, with the XeLL latency library frame generation needs) from Intel's
+# release: the files and hashes VODKA's own launcher pins. Frame generation makes one frame for each of the game's on
+# cards other than Intel's, under Proton too.
+XESS = Archive(
+    label="Intel XeSS 3.0.2",
+    url="https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+    folder="xess-3.0.2",
+    size_text="about 70 MB",
+    members=(
+        Member("bin/libxess.dll", "libxess.dll",
+               "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7"),
+        Member("bin/libxess_fg.dll", "libxess_fg.dll",
+               "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27"),
+        Member("bin/libxell.dll", "libxell.dll",
+               "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7"),
+        Member("LICENSE.txt", "LICENSE.txt", None),
+        Member("third-party-programs.txt", "third-party-programs.txt", None),
+    ),
+)
+
 # Microsoft's DirectX Shader Compiler for building larp on Windows. larp's build script otherwise takes the newest
 # Windows Kits' dxc, and an older Windows SDK's (before 1.6) refuses its shaders' HLSL 2021.
 DXC = Archive(

@@ -28,7 +28,7 @@ from .backend import (
     Cancelled, Library, OperationError, Runner, SetupRequired, WarmupProgress, host_environment,
     parse_launch_options, parse_warmup_progress, recipe_for,
 )
-from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects, launch_settings
+from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects, frame_rate_start, launch_settings
 from .saves_ui import SavesPage, page_heading
 from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
@@ -595,9 +595,9 @@ class Job(QObject):
     def __init__(
         self, library: Library, projects: tuple[Project, ...], action: str,
         game: str, proton: ProtonInstall | None, prepared_prefix: Path | None, launch_options: str = "",
-        *, console_mode: str | None = None, display_mode: str | None = None, warm_jobs: int | None = None,
-        warm_first: bool = False,
-        install_tools: bool = False, dlss: bool = False, amd: bool = False,
+        *, console_mode: str | None = None, display_mode: str | None = None, frame_rate: str | None = None,
+        warm_jobs: int | None = None, warm_first: bool = False,
+        install_tools: bool = False, dlss: bool = False, amd: bool = False, xess: bool = False,
         warm_pipelines: bool = False, bundle_folder: Path | None = None,
     ):
         super().__init__()
@@ -610,11 +610,13 @@ class Job(QObject):
         self.launch_options = launch_options
         self.console_mode = console_mode
         self.display_mode = display_mode
+        self.frame_rate = frame_rate
         self.warm_jobs = warm_jobs
         self.warm_first = warm_first
         self.install_tools = install_tools
         self.dlss = dlss
         self.amd = amd
+        self.xess = xess
         self.warm_pipelines = warm_pipelines
         # The extracted zip a bundle project's files are imported from before it builds.
         self.bundle_folder = bundle_folder
@@ -727,7 +729,7 @@ class Job(QObject):
                             self.library.launch(
                                 project, self.game, self.proton, self.runner,
                                 prepared_prefix=self.prepared_prefix, options=self.launch_options,
-                                console_mode=self.console_mode, display_mode=self.display_mode,
+                                console_mode=self.console_mode, display_mode=self.display_mode, frame_rate=self.frame_rate,
                             )
                             output("Exited successfully.\n")
                         elif self.action == "delete":
@@ -741,7 +743,7 @@ class Job(QObject):
                                 self.library.import_bundle(project, self.bundle_folder, self.runner)
                             revision = self.library.build(project, self.action == "update", self.runner)
                             output(f"Built revision {revision}.\n")
-                            self.library.fetch_layer_files(project, self.runner, dlss=self.dlss, amd=self.amd)
+                            self.library.fetch_layer_files(project, self.runner, dlss=self.dlss, amd=self.amd, xess=self.xess)
                     except Cancelled:
                         if not shader_job and self.action != "check":
                             self.state.emit(project.key, "Stopped")
@@ -1204,6 +1206,15 @@ class MainWindow(QMainWindow):
         )
         self.display_mode.activated.connect(self._save_display_mode)
         self.display_mode_box, _ = field("Window", self.display_mode)
+
+        self.frame_rate = SegmentedControl()
+        self.frame_rate.setToolTip(
+            "The most frames a second the game renders; frame generation adds its frames on top. Game's choice leaves "
+            "it to F10's Frame-rate cap, which can change while playing (the game's own is 30). A number fixes it for "
+            "this launch, over F10."
+        )
+        self.frame_rate.activated.connect(self._save_frame_rate)
+        self.frame_rate_box, _ = field("Frame rate cap", self.frame_rate)
 
         self.launch_options = QLineEdit()
         self.launch_options.setClearButtonEnabled(True)
@@ -1697,6 +1708,14 @@ class MainWindow(QMainWindow):
         if displays:
             saved_display = self.settings.value(f"displayMode/{project.key}", "", type=str)
             self.display_mode.setCurrentIndex(max(0, self.display_mode.findData(saved_display)))
+        rates = recipe.frame_rates if recipe is not None and recipe.frame_rate_env else ()
+        self.frame_rate_box.setVisible(bool(rates))
+        self.frame_rate.clear()
+        for title, value in rates:
+            self.frame_rate.addItem(title, value)
+        if rates:
+            saved_rate = self.settings.value(f"frameRate/{project.key}", frame_rate_start(recipe), type=str)
+            self.frame_rate.setCurrentIndex(max(0, self.frame_rate.findData(saved_rate)))
         self.launch_options.setText(self.settings.value(f"launchOptions/{project.key}", "", type=str))
         self.launch_options.setPlaceholderText(recipe.options_hint if recipe is not None else "")
         self.launch_options.setToolTip(
@@ -1711,6 +1730,9 @@ class MainWindow(QMainWindow):
 
     def _save_display_mode(self):
         self.settings.setValue(f"displayMode/{self.selected.key}", self.display_mode.currentData())
+
+    def _save_frame_rate(self):
+        self.settings.setValue(f"frameRate/{self.selected.key}", self.frame_rate.currentData())
 
     def _save_launch_options(self):
         self.settings.setValue(f"launchOptions/{self.selected.key}", self.launch_options.text().strip())
@@ -1960,6 +1982,31 @@ class MainWindow(QMainWindow):
         agreed = box.clickedButton() is download
         if agreed:
             self.settings.setValue("downloads/amdFidelityFX", True)
+        return agreed
+
+    def _agree_to_xess_files(self, projects: tuple[Project, ...]) -> bool:
+        """Whether this build may fetch Intel's XeSS files: asked once, then remembered when the answer is yes."""
+        if not any(self.library.needs_xess_files(project) for project in projects):
+            return False
+        if self.settings.value("downloads/intelXeSS", False, type=bool):
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle("XeSS files")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("Download Intel's XeSS files?")
+        box.setInformativeText(
+            "XeSS upscaling and frame generation, which also run on NVIDIA and AMD cards, need Intel's XeSS 3.0.2: 3 "
+            "DLLs, about 70 MB, from Intel's own GitHub release. They are Intel's files under Intel's license, which "
+            "is saved beside them, and each is checked against the copy the launcher was tested with.\n\n"
+            "Without them the game runs the same, with XeSS not working in its F10 menu."
+        )
+        download = box.addButton("Download", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(download)
+        box.exec()
+        agreed = box.clickedButton() is download
+        if agreed:
+            self.settings.setValue("downloads/intelXeSS", True)
         return agreed
 
     def _confirm_build_tools(self, lead: str) -> bool:
@@ -2518,14 +2565,16 @@ class MainWindow(QMainWindow):
         uses_layer = action in {"launch", "warm"}
         dlss = action in {"build", "update"} and self._agree_to_dlss_files(projects)
         amd = action in {"build", "update"} and self._agree_to_amd_files(projects)
+        xess = action in {"build", "update"} and self._agree_to_xess_files(projects)
         jobs = self.warm_jobs.currentData() or None
         job = Job(
             self.library, projects, action, game, self._chosen_proton(), self._prepared_prefix(), options,
             console_mode=self.console_mode.currentData() if uses_layer else None,
             display_mode=self.display_mode.currentData() if action == "launch" else None,
+            frame_rate=self.frame_rate.currentData() if action == "launch" else None,
             warm_jobs=jobs if uses_layer else None,
             warm_first=action == "launch" and self.warm_before_launch.isChecked() and self._needs_warmup(projects[0], game),
-            install_tools=install_tools, dlss=dlss, amd=amd,
+            install_tools=install_tools, dlss=dlss, amd=amd, xess=xess,
             # Only a warm-up started here makes pipelines: a launch should not wait for all of them first.
             warm_pipelines=action == "warm" and self.warm_pipelines.isChecked(),
             bundle_folder=bundle_folder,

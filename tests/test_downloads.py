@@ -296,6 +296,24 @@ class LayerFileTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in fetch.call_args_list], [downloads.FIDELITYFX])
 
     @patch.object(sys, "platform", "linux")
+    def test_xess_files_are_vodkas_and_come_only_with_consent(self):
+        project = self.project("vodka")
+        recipe = replace(project.recipes["linux"], native_d3dcompiler=False)
+        self.assertTrue(self.library.needs_xess_files(project))
+        self.assertFalse(self.library.needs_xess_files(self.project("cnf")))
+        self.assertNotIn("LARP_XESS_PATH", self.library._layer_files(project, recipe, self.runner, {}))
+        with patch.object(self.library, "_fetch", return_value=True) as fetch:
+            self.library.fetch_layer_files(project, self.runner)
+            self.library.fetch_layer_files(self.project("cnf"), self.runner, xess=True)
+            self.assertNotIn(downloads.XESS, [call.args[0] for call in fetch.call_args_list])
+            self.library.fetch_layer_files(project, self.runner, xess=True)
+            self.assertEqual(fetch.call_args.args[0], downloads.XESS)
+        folder = self.fetched(downloads.XESS)
+        self.assertFalse(self.library.needs_xess_files(project))
+        env = self.library._layer_files(project, recipe, self.runner, {})
+        self.assertEqual(env["LARP_XESS_PATH"], proton_game_path(folder))
+
+    @patch.object(sys, "platform", "linux")
     def test_dlss_files_come_only_with_consent(self):
         project = self.project("nvidia_rt")
         with patch.object(self.library, "_fetch", return_value=True) as fetch:

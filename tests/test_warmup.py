@@ -204,6 +204,7 @@ class SuspendCountTests(unittest.TestCase):
 # The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
 @patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
 @patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
+@patch.object(MainWindow, "_agree_to_xess_files", lambda self, projects: False)
 # Installing clones and scans the source first; these tests skip the clone and accept the review.
 @patch.object(Library, "prepare_source", lambda library, project, runner, bundle_folder=None: "a" * 40)
 @patch("sunset_launcher.custom.review", lambda source: [])
@@ -273,7 +274,7 @@ class PageTests(unittest.TestCase):
             self.assertTrue(window.empty_library.isHidden())
             self.assertEqual(window.selected, project)
             # Victory needs no DLSS files, so nothing was asked and only its own files are fetched.
-            self.assertEqual(fetch.call_args.kwargs, {"dlss": False, "amd": False})
+            self.assertEqual(fetch.call_args.kwargs, {"dlss": False, "amd": False, "xess": False})
             self.assertIn("installed", window.summary.text())
             self.assertEqual(window.nav.button(LIBRARY_PAGE).badge.text(), "1")
             self.assertEqual(window.nav.button(INSTALL_PAGE).badge.text(), str(len(available) - 1))

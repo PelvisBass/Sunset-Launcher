@@ -35,6 +35,8 @@ class Recipe:
     # Flags clang-cl adds to every C and C++ file of a cross-build (through CL): code written for Microsoft's
     # compiler may use instructions that compiler allows without asking, which clang wants turned on.
     cross_c_flags: tuple[str, ...] = ()
+    # Flags for every Rust crate of the build (through RUSTFLAGS), as the layer's own release script sets them.
+    rust_flags: str = ""
     companion_outputs: tuple[str, ...] = ()
     # Folders named to the layer by a variable: under the layer's runtime folder, or "{repo}/..." in its source.
     launch_paths: tuple[tuple[str, str], ...] = ()
@@ -58,6 +60,10 @@ class Recipe:
     # display_env for the run, and the layer's own setting (its in-game menu, Alt+Enter) applies otherwise.
     display_env: str = ""
     display_modes: tuple[tuple[str, str], ...] = ()
+    # The frame rates the title can be capped at, as (label, value) with the layer's own choice ("") first: a value
+    # goes in frame_rate_env for the run, in place of the one launch_env starts with, which is what is picked at first.
+    frame_rate_env: str = ""
+    frame_rates: tuple[tuple[str, str], ...] = ()
     # Arguments a console mode adds before Launch options' own.
     console_args: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Where the layer keeps its titles' data (`<title id>/saves`), for the Saves page, when its launch_paths have no
@@ -97,6 +103,14 @@ class Recipe:
     # and <setting_prefix>FIDELITYFX_DIR (larp loads DLSS's and FSR's own DLLs from LARP_DLSS_PATH and LARP_FSR_PATH).
     streamline_env: str = ""
     fidelityfx_env: str = ""
+    # The variable that names the folder of Intel's XeSS files (upscaling and frame generation), for a layer that
+    # takes them: fetched after the user agrees.
+    xess_env: str = ""
+
+
+def frame_rate_start(recipe: Recipe) -> str:
+    """The frame rate cap a layer starts with when none was picked: its launch_env's, else its own choice ("")."""
+    return dict(recipe.launch_env).get(recipe.frame_rate_env, "")
 
 
 def launch_settings(recipe: Recipe, vendor: str) -> tuple[tuple[str, str], ...]:
@@ -863,11 +877,18 @@ VODKA_REQUIREMENTS = (
     "An NVIDIA GeForce RTX card: VODKA's team builds and tests on NVIDIA only and says AMD cards often crash.",
     "An x86-64-v3 CPU (AVX2).",
 )
+VODKA_XESS = ("For Intel's XeSS frame generation: in F10's Picture page set Upscaler to DLSS, FSR or XeSS, Frame "
+              "generation to 2x and Frame generator to xess, then restart the game.")
+# Built for x86-64-v3 CPUs, as its team's releases are (linux/build.sh and scripts/build-release.ps1).
 VODKA_RECIPES = {
     host: replace(
         recipe,
         steps=(Step(recipe.steps[0].command, "Build VODKA" + (" for Windows" if host == "windows" else "")),),
         artifact=recipe.artifact.replace("larp.exe", "vodka.exe"),
+        rust_flags="-C target-cpu=x86-64-v3",
+        frame_rate_env="LARP_FRAME_RATE",
+        frame_rates=(("Game's choice", ""), ("30", "30"), ("40", "40"), ("60", "60")),
+        xess_env="LARP_XESS_PATH",
         requirements=(
             *recipe.requirements[:2 if host == "linux" else 1],
             *(() if host == "linux" else
@@ -879,10 +900,12 @@ VODKA_RECIPES = {
             # Its Opus build hands the SSE4.1 files to Microsoft's compiler with no flag, as that compiler allows; an
             # AVX2 processor, which VODKA needs, has SSE4.1.
             cross_c_flags=("-msse4.1",),
-            launch_note="VODKA is Windows only upstream: under Proton it starts with the settings of CNF's larp that it "
-                        "reads, and is untested.",
+            launch_note="VODKA's team calls Linux support experimental. Its log goes to last-run.log in the build's "
+                        "runtime folder, as Proton can lose its output. " + VODKA_XESS,
+            # What its linux/run.sh names too: under Proton a program's own output can get lost.
+            launch_paths=(*recipe.launch_paths, ("LARP_LOG_FILE", "last-run.log")),
             launch_env=tuple((key, value) for key, value in recipe.launch_env if key != "LARP_DSTORAGE_STAGING_MB"),
-        ) if host == "linux" else {}),
+        ) if host == "linux" else dict(launch_note=VODKA_XESS)),
     )
     for host, recipe in LARP_SOURCE_RECIPES.items()
 }

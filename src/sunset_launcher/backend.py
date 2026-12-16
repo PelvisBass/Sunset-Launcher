@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 from collections.abc import Callable, Sequence
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event, Lock, Timer
 
@@ -1068,6 +1068,8 @@ class Library:
                 )
         if (source / ".gitmodules").is_file():
             git("submodule", "update", "--init", "--recursive")
+        if recipe.rust_flags:
+            env["RUSTFLAGS"] = " ".join(filter(None, (env.get("RUSTFLAGS"), recipe.rust_flags)))
         if sys.platform == "linux" and any("xwin" in step.command for step in recipe.steps):
             self._case_headers(project, env, runner)
             if recipe.cross_c_flags:
@@ -1352,6 +1354,8 @@ class Library:
             env = os.environ.copy() if env is None else env
             for variable, directory in recipe.launch_paths:
                 path = self._layer_path(project, directory)
+                if not directory.startswith("{repo}"):
+                    path.parent.mkdir(parents=True, exist_ok=True)
                 env[variable] = proton_game_path(path) if recipe.runtime == "proton" else str(path)
             for variable, file, shipped in recipe.launch_files:
                 path = self._layer_path(project, file)
@@ -1412,6 +1416,8 @@ class Library:
             extra_env[recipe.streamline_env or f"{recipe.setting_prefix}STREAMLINE_DIR"] = proton_game_path(sdk) if recipe.runtime == "proton" else str(sdk)
         if recipe.fidelityfx and (amd := downloads.ready(downloads.FIDELITYFX, root)) is not None:
             extra_env[recipe.fidelityfx_env or f"{recipe.setting_prefix}FIDELITYFX_DIR"] = proton_game_path(amd) if recipe.runtime == "proton" else str(amd)
+        if recipe.xess_env and (intel := downloads.ready(downloads.XESS, root)) is not None:
+            extra_env[recipe.xess_env] = proton_game_path(intel) if recipe.runtime == "proton" else str(intel)
         return extra_env
 
     def _fetch(self, archive: downloads.Archive, runner: Runner, *, timeout: float = 60) -> bool:
@@ -1437,7 +1443,12 @@ class Library:
         recipe = recipe_for(project)
         return recipe is not None and recipe.fidelityfx and downloads.ready(downloads.FIDELITYFX, self.downloads_root()) is None
 
-    def fetch_layer_files(self, project: Project, runner: Runner, *, dlss: bool = False, amd: bool = False) -> None:
+    def needs_xess_files(self, project: Project) -> bool:
+        recipe = recipe_for(project)
+        return recipe is not None and bool(recipe.xess_env) and downloads.ready(downloads.XESS, self.downloads_root()) is None
+
+    def fetch_layer_files(self, project: Project, runner: Runner, *, dlss: bool = False, amd: bool = False,
+                          xess: bool = False) -> None:
         """After a build: fetch what the layer loads at run time. A failure leaves the build as it is."""
         recipe = recipe_for(project)
         if recipe is None:
@@ -1450,22 +1461,32 @@ class Library:
             self._fetch(downloads.STREAMLINE_RR, runner, timeout=120)
         if recipe.fidelityfx and amd:
             self._fetch(downloads.FIDELITYFX, runner, timeout=120)
+        if recipe.xess_env and xess:
+            self._fetch(downloads.XESS, runner, timeout=120)
 
     def launch(
         self, project: Project, raw_game: str, proton: ProtonInstall | None,
         runner: Runner, *, prepared_prefix: Path | None = None, options: str = "", console_mode: str | None = None,
-        display_mode: str | None = None,
+        display_mode: str | None = None, frame_rate: str | None = None,
     ) -> None:
         recipe = self._require_recipe(project)
         if self.revision(project) is None:
             raise OperationError("Build this project successfully before launching.")
         game = self.game_path(project, raw_game)
-        # The picked window mode; Launch options' own entry for the variable still wins.
+        # The picked window mode and frame rate cap; Launch options' own entry for either variable still wins.
         display = {}
         if display_mode and recipe.display_env:
             if display_mode not in {value for _, value in recipe.display_modes}:
                 raise OperationError(f"Unsupported display mode for {project.name}: {display_mode}")
             display = {recipe.display_env: display_mode}
+        if frame_rate is not None and recipe.frame_rate_env:
+            if frame_rate not in {value for _, value in recipe.frame_rates}:
+                raise OperationError(f"Unsupported frame rate cap for {project.name}: {frame_rate}")
+            if frame_rate:
+                display[recipe.frame_rate_env] = frame_rate
+            # The layer's own choice: the cap it would start with is left out, so its menu decides.
+            recipe = replace(recipe, launch_env=tuple(
+                (key, value) for key, value in recipe.launch_env if key != recipe.frame_rate_env))
         command, env, cwd = self._invocation(
             project, recipe, recipe.command, game, proton, runner,
             prepared_prefix=prepared_prefix, options=options, console_mode=console_mode, settings_as_args=True,

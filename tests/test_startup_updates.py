@@ -20,6 +20,7 @@ SAMPLE = next(project for project in available_projects() if not project.upstrea
 # The sample layers offer NVIDIA's or AMD's files when they build: answered no, as no one is there to answer.
 @patch.object(MainWindow, "_agree_to_dlss_files", lambda self, projects: False)
 @patch.object(MainWindow, "_agree_to_amd_files", lambda self, projects: False)
+@patch.object(MainWindow, "_agree_to_xess_files", lambda self, projects: False)
 # A build then fetches the files the layer loads at run time (Microsoft's D3DCompiler): not from a test.
 @patch.object(Library, "fetch_layer_files", lambda self, project, runner, **files: None)
 class StartupUpdateTests(unittest.TestCase):
