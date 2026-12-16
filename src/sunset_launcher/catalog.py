@@ -706,11 +706,17 @@ LARP_LINUX = dict(
         ("amd", (("AMD_VULKAN_ICD", "RADV"),)),
     ),
 )
+# A window mode of the launcher's own: the layer starts windowed and `centered` removes its frame and centres it.
+CENTERED = "centered"
+# larp makes black bars for a window that is not 16:9 by shrinking the picture inside its frame, which then is stretched
+# back up and looks blocky. The centred window is 16:9, or a few pixels off it under Wayland, and needs none.
+CENTERED_ENV = {"LARP_STRETCH": "1"}
 LARP_COMMON = dict(
     command=LARP_LAUNCH,
     # LARP_DISPLAY_MODE fixes F10's Display mode for the run; left unset, F10 and Alt+Enter choose (and remember).
     display_env="LARP_DISPLAY_MODE",
-    display_modes=(("Game's choice", ""), ("Windowed", "windowed"), ("Borderless", "borderless")),
+    display_modes=(("Game's choice", ""), ("Windowed", "windowed"), ("Borderless", "borderless"),
+                   ("Centered 16:9", CENTERED)),
     options_hint=LARP_OPTIONS,
     shader_cache="larp",
     setting_prefix="LARP_",

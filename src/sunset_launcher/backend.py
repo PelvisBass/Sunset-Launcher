@@ -20,9 +20,9 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event, Lock, Timer
 
-from . import downloads, releases, saves
+from . import centered, downloads, releases, saves
 from .packages import describe_missing
-from .catalog import Project, Recipe, all_projects, launch_settings
+from .catalog import CENTERED, CENTERED_ENV, Project, Recipe, all_projects, launch_settings
 from .proton import HDR_ENV, ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch, supports_wayland
 from .shader_cache import (
     cache_files, cache_usage, configure_gpu_cache, configure_shader_cache, remove_cache_file, remove_empty_blob_folders,
@@ -1505,7 +1505,11 @@ class Library:
         if display_mode and recipe.display_env:
             if display_mode not in {value for _, value in recipe.display_modes}:
                 raise OperationError(f"Unsupported display mode for {project.name}: {display_mode}")
-            display = {recipe.display_env: display_mode}
+            if display_mode == CENTERED and not centered.supported():
+                raise OperationError("Centered 16:9 needs KDE Plasma. Choose another Window mode.")
+            display = {recipe.display_env: "windowed" if display_mode == CENTERED else display_mode}
+            if display_mode == CENTERED:
+                display.update(CENTERED_ENV)
         if frame_rate is not None and recipe.frame_rate_env:
             if frame_rate not in {value for _, value in recipe.frame_rates}:
                 raise OperationError(f"Unsupported frame rate cap for {project.name}: {frame_rate}")
@@ -1536,7 +1540,11 @@ class Library:
             self.sync_saves(project, all_projects(), runner)
         except (OSError, saves.SaveError) as error:
             runner.output(f"Shared saves were not brought in: {error}\n")
-        runner.run(command, cwd, env=env)
+        if display_mode == CENTERED and display:
+            with centered.centered_window(Path(recipe.artifact).name, host_environment(), runner.output):
+                runner.run(command, cwd, env=env)
+        else:
+            runner.run(command, cwd, env=env)
 
     def warm_up(
         self, project: Project, raw_game: str, proton: ProtonInstall | None, runner: Runner, *,

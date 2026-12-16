@@ -287,6 +287,17 @@ class DesktopTests(unittest.TestCase):
                 finally:
                     window.close()
 
+    def test_the_centered_window_is_offered_on_plasma_only(self):
+        with TemporaryDirectory() as directory:
+            for supported in (True, False):
+                with patch("sunset_launcher.ui.centered.supported", return_value=supported):
+                    window = MainWindow(Path(directory), scan_runtime=False, check_updates_on_startup=False)
+                    try:
+                        window.rows["cnf"].click()
+                        self.assertEqual(window.display_mode.findData("centered") >= 0, supported)
+                    finally:
+                        window.close()
+
     def test_the_frame_rate_cap_is_offered_for_vodka_saved_and_sent_with_a_launch(self):
         with TemporaryDirectory() as directory, patch.object(sys, "platform", "linux"):
             data = Path(directory)

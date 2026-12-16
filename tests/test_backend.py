@@ -418,6 +418,16 @@ class LibraryTests(unittest.TestCase):
                 self.assertEqual(run.call_args.kwargs["env"]["LARP_DISPLAY_MODE"], "windowed")
                 with self.assertRaises(OperationError):
                     self.library.launch(built, str(self.game), None, runner, display_mode="exclusive")
+                # Centered 16:9 is KDE Plasma's only, so there is none here.
+                with self.assertRaisesRegex(OperationError, "KDE Plasma"):
+                    self.library.launch(built, str(self.game), None, runner, display_mode="centered")
+                # Where there is, the layer starts windowed, without black bars of its own, and KWin places larp.exe.
+                with (patch("sunset_launcher.backend.centered.supported", return_value=True),
+                      patch("sunset_launcher.backend.centered.centered_window") as centered_window):
+                    self.library.launch(built, str(self.game), None, runner, display_mode="centered")
+                env = run.call_args.kwargs["env"]
+                self.assertEqual((env["LARP_DISPLAY_MODE"], env["LARP_STRETCH"]), ("windowed", "1"))
+                self.assertEqual(centered_window.call_args.args[0], "larp.exe")
         self.library.delete_build(built, runner)
         self.assertTrue(program.is_file())
 

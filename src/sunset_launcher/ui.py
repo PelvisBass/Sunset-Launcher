@@ -23,12 +23,12 @@ from PySide6.QtWidgets import (
     QSizePolicy, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from . import RELEASES_URL, __version__, custom, winsetup
+from . import RELEASES_URL, __version__, centered, custom, winsetup
 from .backend import (
     Cancelled, Library, OperationError, Runner, SetupRequired, WarmupProgress, host_environment,
     parse_launch_options, parse_warmup_progress, recipe_for,
 )
-from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects, frame_rate_start, launch_settings
+from .catalog import CENTERED, CUSTOM_PROJECTS, PROJECTS, Project, all_projects, frame_rate_start, launch_settings
 from .saves_ui import SavesPage, page_heading
 from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
@@ -1206,7 +1206,9 @@ class MainWindow(QMainWindow):
         self.display_mode = SegmentedControl()
         self.display_mode.setToolTip(
             "How the game's window starts. Game's choice leaves it to the layer's own setting (larp: F10's Display "
-            "mode, or Alt+Enter, which it remembers); Windowed or Borderless fixes it for this launch."
+            "mode, or Alt+Enter, which it remembers); Windowed or Borderless fixes it for this launch. Centered 16:9 "
+            "opens it without a frame in the middle of the screen, as large as fits: on an ultrawide screen the "
+            "picture keeps its shape and sharpness, best with F10's Resolution at the window's height."
         )
         self.display_mode.activated.connect(self._save_display_mode)
         self.display_mode_box, _ = field("Window", self.display_mode)
@@ -1716,6 +1718,8 @@ class MainWindow(QMainWindow):
             saved_mode = self.settings.value(f"consoleMode/{project.key}", modes[0], type=str)
             self.console_mode.setCurrentIndex(max(0, self.console_mode.findData(saved_mode)))
         displays = recipe.display_modes if recipe is not None and recipe.display_env else ()
+        if not centered.supported():
+            displays = tuple(item for item in displays if item[1] != CENTERED)
         self.display_mode_box.setVisible(bool(displays))
         self.display_mode.clear()
         for title, value in displays:
