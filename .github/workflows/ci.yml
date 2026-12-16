@@ -55,7 +55,8 @@ jobs:
     name: Build Linux x86-64 bundle
     runs-on: ubuntu-24.04
     # Keep the glibc 2.35 build baseline independent of the hosted runner image.
-    container: ubuntu:22.04
+    # Amazon's mirror of the official Docker images: Docker Hub refuses the runners' login at times.
+    container: public.ecr.aws/docker/library/ubuntu:22.04
     timeout-minutes: 25
     defaults:
       run:
@@ -130,7 +131,7 @@ jobs:
     name: Standalone desktop smoke test (${{ matrix.image }})
     needs: bundle
     runs-on: ubuntu-24.04
-    container: ${{ matrix.image }}
+    container: public.ecr.aws/docker/library/${{ matrix.image }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
