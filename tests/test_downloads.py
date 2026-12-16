@@ -296,6 +296,20 @@ class LayerFileTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in fetch.call_args_list], [downloads.FIDELITYFX])
 
     @patch.object(sys, "platform", "linux")
+    def test_vodka_gets_ray_reconstruction_at_a_launch_when_only_that_is_missing(self):
+        project = self.project("vodka")
+        recipe = replace(project.recipes["linux"], native_d3dcompiler=False)
+        with patch.object(self.library, "_fetch", return_value=True) as fetch:
+            # NVIDIA's files were never agreed to: a launch fetches nothing.
+            self.library._layer_files(project, recipe, self.runner, {})
+            fetch.assert_not_called()
+            folder = self.fetched(downloads.STREAMLINE)
+            env = self.library._layer_files(project, recipe, self.runner, {})
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], [downloads.STREAMLINE_RR])
+        self.assertEqual(env["LARP_DLSS_PATH"], proton_game_path(folder))
+        self.assertFalse(self.project("cnf").recipes["linux"].ray_reconstruction)
+
+    @patch.object(sys, "platform", "linux")
     def test_xess_files_are_vodkas_and_come_only_with_consent(self):
         project = self.project("vodka")
         recipe = replace(project.recipes["linux"], native_d3dcompiler=False)

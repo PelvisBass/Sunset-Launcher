@@ -889,6 +889,8 @@ VODKA_RECIPES = {
         frame_rate_env="LARP_FRAME_RATE",
         frame_rates=(("Game's choice", ""), ("30", "30"), ("40", "40"), ("60", "60")),
         xess_env="LARP_XESS_PATH",
+        # F10's Ray Reconstruction: nvngx_dlssd.dll, which it looks for in LARP_DLSS_PATH.
+        ray_reconstruction=True,
         requirements=(
             *recipe.requirements[:2 if host == "linux" else 1],
             *(() if host == "linux" else
