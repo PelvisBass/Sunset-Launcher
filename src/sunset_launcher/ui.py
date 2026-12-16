@@ -32,7 +32,9 @@ from .catalog import CUSTOM_PROJECTS, PROJECTS, Project, all_projects, frame_rat
 from .saves_ui import SavesPage, page_heading
 from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
-from .proton import ProtonInstall, custom_proton, discover_proton, prepared_wine_prefix, proton_supported
+from .proton import (
+    ProtonInstall, custom_proton, discover_proton, hdr_proton, prepared_wine_prefix, proton_supported, supports_wayland,
+)
 from .sysinfo import available_memory, gpu_vendor, process_tree_memory
 from .warmup import WarmupTracker, format_bytes, format_duration
 
@@ -596,7 +598,7 @@ class Job(QObject):
         self, library: Library, projects: tuple[Project, ...], action: str,
         game: str, proton: ProtonInstall | None, prepared_prefix: Path | None, launch_options: str = "",
         *, console_mode: str | None = None, display_mode: str | None = None, frame_rate: str | None = None,
-        warm_jobs: int | None = None, warm_first: bool = False,
+        hdr: bool = False, warm_jobs: int | None = None, warm_first: bool = False,
         install_tools: bool = False, dlss: bool = False, amd: bool = False, xess: bool = False,
         warm_pipelines: bool = False, bundle_folder: Path | None = None,
     ):
@@ -611,6 +613,7 @@ class Job(QObject):
         self.console_mode = console_mode
         self.display_mode = display_mode
         self.frame_rate = frame_rate
+        self.hdr = hdr
         self.warm_jobs = warm_jobs
         self.warm_first = warm_first
         self.install_tools = install_tools
@@ -730,6 +733,7 @@ class Job(QObject):
                                 project, self.game, self.proton, self.runner,
                                 prepared_prefix=self.prepared_prefix, options=self.launch_options,
                                 console_mode=self.console_mode, display_mode=self.display_mode, frame_rate=self.frame_rate,
+                                hdr=self.hdr,
                             )
                             output("Exited successfully.\n")
                         elif self.action == "delete":
@@ -1215,6 +1219,17 @@ class MainWindow(QMainWindow):
         )
         self.frame_rate.activated.connect(self._save_frame_rate)
         self.frame_rate_box, _ = field("Frame rate cap", self.frame_rate)
+
+        self.hdr = SegmentedControl()
+        self.hdr.addItem("Off", False)
+        self.hdr.addItem("On", True)
+        self.hdr.setToolTip(
+            "HDR10 output, with the game's window drawn through Wayland. Turn HDR on for the display in your desktop's "
+            "settings too. It needs a Proton with Wayland support, such as GE-Proton: if the chosen one has none, "
+            "turning this on switches to one that does. Off leaves the layer's own HDR setting alone."
+        )
+        self.hdr.activated.connect(self._save_hdr)
+        self.hdr_box, _ = field("HDR", self.hdr)
 
         self.launch_options = QLineEdit()
         self.launch_options.setClearButtonEnabled(True)
@@ -1716,6 +1731,8 @@ class MainWindow(QMainWindow):
         if rates:
             saved_rate = self.settings.value(f"frameRate/{project.key}", frame_rate_start(recipe), type=str)
             self.frame_rate.setCurrentIndex(max(0, self.frame_rate.findData(saved_rate)))
+        self.hdr_box.setVisible(recipe is not None and bool(recipe.hdr_env))
+        self.hdr.setCurrentIndex(self.hdr.findData(self.settings.value(f"hdr/{project.key}", False, type=bool)))
         self.launch_options.setText(self.settings.value(f"launchOptions/{project.key}", "", type=str))
         self.launch_options.setPlaceholderText(recipe.options_hint if recipe is not None else "")
         self.launch_options.setToolTip(
@@ -1733,6 +1750,27 @@ class MainWindow(QMainWindow):
 
     def _save_frame_rate(self):
         self.settings.setValue(f"frameRate/{self.selected.key}", self.frame_rate.currentData())
+
+    def _save_hdr(self):
+        on = self.hdr.currentData()
+        self.settings.setValue(f"hdr/{self.selected.key}", on)
+        recipe = recipe_for(self.selected)
+        chosen = self._chosen_proton()
+        if not on or recipe is None or recipe.runtime != "proton" or (chosen is not None and supports_wayland(chosen)):
+            return
+        # HDR needs Wine's Wayland driver: take an installed Proton that has it.
+        installs = [item for idx in range(1, self.proton.count()) if (item := self.proton.itemData(idx)) is not None]
+        better = hdr_proton(installs)
+        if better is None:
+            QMessageBox.information(
+                self, "HDR", "HDR needs a Proton with Wayland support, and none is installed. Install GE-Proton (with "
+                "ProtonUp-Qt, for example), then press Rescan Steam and turn HDR on again.")
+            self.hdr.setCurrentIndex(self.hdr.findData(False))
+            self.settings.setValue(f"hdr/{self.selected.key}", False)
+            return
+        self.proton.setCurrentIndex(1 + installs.index(better))
+        self._save_proton()
+        self.console.appendPlainText(f"HDR: {self.selected.name} now uses {better.name}, which supports Wayland.")
 
     def _save_launch_options(self):
         self.settings.setValue(f"launchOptions/{self.selected.key}", self.launch_options.text().strip())
@@ -1946,7 +1984,8 @@ class MainWindow(QMainWindow):
         box.setText("Download NVIDIA's DLSS files?")
         box.setInformativeText(
             "DLSS and DLSS frame generation need NVIDIA Streamline 2.14.16: 8 files, about 70 MB, from NVIDIA's own "
-            "GitHub release, and Ray Reconstruction (Broadside-RT and VODKA) 2 more, about 46 MB. They are NVIDIA's files under NVIDIA's license, which is saved beside them, and each is "
+            "GitHub release, and Ray Reconstruction (Broadside-RT, VODKA and larp-more-better) 2 more, about 46 MB. "
+            "They are NVIDIA's files under NVIDIA's license, which is saved beside them, and each is "
             "checked against the copy the launcher was tested with.\n\n"
             "Without them the game runs with its own upscaling and no frame generation."
         )
@@ -2572,6 +2611,7 @@ class MainWindow(QMainWindow):
             console_mode=self.console_mode.currentData() if uses_layer else None,
             display_mode=self.display_mode.currentData() if action == "launch" else None,
             frame_rate=self.frame_rate.currentData() if action == "launch" else None,
+            hdr=action == "launch" and bool(self.hdr.currentData()),
             warm_jobs=jobs if uses_layer else None,
             warm_first=action == "launch" and self.warm_before_launch.isChecked() and self._needs_warmup(projects[0], game),
             install_tools=install_tools, dlss=dlss, amd=amd, xess=xess,

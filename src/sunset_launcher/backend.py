@@ -23,7 +23,7 @@ from threading import Event, Lock, Timer
 from . import downloads, releases, saves
 from .packages import describe_missing
 from .catalog import Project, Recipe, all_projects, launch_settings
-from .proton import ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch
+from .proton import HDR_ENV, ProtonInstall, prepared_wine_launch, proton_game_path, proton_launch, supports_wayland
 from .shader_cache import (
     cache_files, cache_usage, configure_gpu_cache, configure_shader_cache, remove_cache_file, remove_empty_blob_folders,
 )
@@ -704,7 +704,10 @@ class Library:
         except OperationError:
             return UpdateCheck(revision, "Update available")
         ahead, behind = map(int, git("rev-list", "--left-right", "--count", f"{built}...{revision}").split())
-        status = "Upstream diverged" if ahead and behind else "Local build ahead" if ahead else "Update available"
+        if ahead and behind:
+            restarted = self._history_restarted(lambda *args, capture=True: git(*args))
+            return UpdateCheck(revision, "Update available" if restarted else "Upstream diverged")
+        status = "Local build ahead" if ahead else "Update available"
         return UpdateCheck(revision, status)
 
     @staticmethod
@@ -748,6 +751,26 @@ class Library:
         runner.output(f"Switching the checkout to {remote_head}…\n")
         git("checkout", "-B", branch, remote_head)
         git("branch", f"--set-upstream-to={remote_head}", branch)
+
+    @staticmethod
+    def _history_restarted(git: Callable[..., str]) -> bool:
+        """Upstream rewrote its branch (a team that publishes each release as a fresh history) and the checkout only
+        has commits upstream once published, by the record Git keeps of the branch's earlier tips: nothing of the
+        user's is lost by moving to the new one, which a fast-forward cannot reach."""
+        head = git("rev-parse", "HEAD", capture=True).strip()
+        try:
+            if git("merge-base", "HEAD", "@{upstream}", capture=True).strip() == head:
+                return False
+        except Cancelled:
+            raise
+        except OperationError:
+            pass  # No common commit at all.
+        try:
+            return git("merge-base", "--fork-point", "@{upstream}", "HEAD", capture=True).strip() == head
+        except Cancelled:
+            raise
+        except OperationError:
+            return False
 
     @staticmethod
     def _matches_origin(origin: str, repository: str) -> bool:
@@ -1051,6 +1074,10 @@ class Library:
             record.unlink(missing_ok=True)
             if moved:
                 self._follow_new_upstream(git, runner)
+            elif self._history_restarted(git):
+                runner.output("Upstream published a new history, and this checkout has no commits of its own.\n")
+                branch = git("symbolic-ref", "--short", "HEAD", capture=True).strip()
+                git("checkout", "-B", branch, git("rev-parse", "--abbrev-ref", "@{upstream}", capture=True).strip())
             else:
                 runner.output("Fast-forwarding the checkout…\n")
                 git("merge", "--ff-only", "@{upstream}")
@@ -1467,7 +1494,7 @@ class Library:
     def launch(
         self, project: Project, raw_game: str, proton: ProtonInstall | None,
         runner: Runner, *, prepared_prefix: Path | None = None, options: str = "", console_mode: str | None = None,
-        display_mode: str | None = None, frame_rate: str | None = None,
+        display_mode: str | None = None, frame_rate: str | None = None, hdr: bool = False,
     ) -> None:
         recipe = self._require_recipe(project)
         if self.revision(project) is None:
@@ -1487,6 +1514,19 @@ class Library:
             # The layer's own choice: the cap it would start with is left out, so its menu decides.
             recipe = replace(recipe, launch_env=tuple(
                 (key, value) for key, value in recipe.launch_env if key != recipe.frame_rate_env))
+        if hdr and recipe.hdr_env:
+            if not os.environ.get("WAYLAND_DISPLAY"):
+                raise OperationError("HDR needs a Wayland desktop session, and this one is X11. Turn HDR off to launch.")
+            if recipe.runtime == "proton":
+                if prepared_prefix is not None and recipe.prepared_wine_env:
+                    raise OperationError("HDR does not work with a prepared Wine prefix. Turn one of them off to launch.")
+                if proton is not None and not supports_wayland(proton):
+                    raise OperationError(f"{proton.name} cannot draw through Wayland, which HDR needs. Choose GE-Proton "
+                                         "or Proton-CachyOS, or turn HDR off.")
+                display.update(HDR_ENV)
+            # Among the layer's own settings, so they go where it reads those and Launch options still win.
+            recipe = replace(recipe, launch_env=(*recipe.launch_env, *recipe.hdr_env))
+            runner.output("HDR is on, through Wayland. The display's own HDR has to be on in the desktop's settings.\n")
         command, env, cwd = self._invocation(
             project, recipe, recipe.command, game, proton, runner,
             prepared_prefix=prepared_prefix, options=options, console_mode=console_mode, settings_as_args=True,

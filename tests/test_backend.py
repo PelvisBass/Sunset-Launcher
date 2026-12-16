@@ -45,7 +45,7 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
                 ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton",
-                 "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton"],
+                 "proton", "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -53,7 +53,7 @@ class RecipeTests(unittest.TestCase):
                 {"nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "gimzzy": "native", "gimzzy_package": "native",
-                 "dilih_package": "native", "neo_package": "native", "minixs": "native", "vodka": "native", "mythical": None, "nativ64": None,
+                 "dilih_package": "native", "neo_package": "native", "minixs": "native", "vodka": "native", "more_better": "native", "mythical": None, "nativ64": None,
                  "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -160,7 +160,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(modes["razda4a"], {("series-s", "series-x")})  # Its launchers start Series S
         for key in ("nvidia", "nvidia_rt", "tuff", "miranda", "whiplash_nvidia"):
             self.assertEqual(modes[key], {()}, key)  # The in-game F1 menu's saved console wins over `play`'s
-        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka"):
+        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better"):
             self.assertEqual(modes[key], {("series-x", "series-s")}, key)
 
     def test_launch_arguments_go_where_each_layer_reads_them(self):
@@ -182,7 +182,7 @@ class RecipeTests(unittest.TestCase):
                             "-skipToIIS"],
         }
         # Gimzzy's larp, larp-dilih and MiniXS (its `run`) run as CNF's larp does.
-        for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka"):
+        for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better"):
             expected[key] = expected["cnf"]
         expected["mythical"] = ["env", "GAME_DIR=Games", "CONSOLE=series-s", "bash", "start.sh", "--flag", "value"]
         expected["nativ64"] = ["bash", "run.sh", "--flag", "value"]
@@ -585,6 +585,78 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(any("larp.exe" in text for text in vodka.recipes["windows"].requirements))
         # As its team's own release builds.
         self.assertEqual({recipe.rust_flags for recipe in vodka.recipes.values()}, {"-C target-cpu=x86-64-v3"})
+
+    def test_larp_more_better_gets_every_vendors_files_and_leaves_the_cap_to_f10(self):
+        from sunset_launcher.catalog import launch_settings
+
+        project = next(project for project in PROJECTS if project.key == "more_better")
+        self.assertEqual(project.repository, "https://git.gtahub.st/larp-more-better/larp-more-better")
+        for host, recipe in project.recipes.items():
+            with self.subTest(host=host):
+                self.assertTrue(recipe.streamline and recipe.ray_reconstruction and recipe.fidelityfx)
+                self.assertEqual((recipe.streamline_env, recipe.xess_env), ("LARP_DLSS_PATH", "LARP_XESS_PATH"))
+                # Its repository has no replacement shaders to compile or to name.
+                self.assertFalse(recipe.needs_dxc)
+                self.assertNotIn("LARP_SHADER_REPLACE", dict(recipe.launch_paths))
+                self.assertNotIn("LARP_FRAME_RATE", dict(launch_settings(recipe, "nvidia")))
+                # F10 has no row for it.
+                self.assertIn("LARP_XESS_FG=2", recipe.launch_note)
+
+    def test_hdr_goes_through_wayland_with_a_proton_that_has_it(self):
+        from sunset_launcher.proton import ProtonInstall, hdr_proton, supports_wayland
+
+        def proton(name, built, script, wayland=True):
+            folder = self.root / name
+            (folder / "files/lib/wine/x86_64-unix").mkdir(parents=True)
+            (folder / "version").write_text(f"{built} {name}\n", encoding="utf-8")
+            (folder / "proton").write_text(script, encoding="utf-8")
+            if wayland:
+                (folder / "files/lib/wine/x86_64-unix/winewayland.so").touch()
+            return ProtonInstall(name, folder / "proton")
+
+        steam = proton("Proton - Experimental", 9, "", wayland=False)
+        cachyos = proton("proton-cachyos", 3, "PROTON_ENABLE_WAYLAND")
+        ge_old = proton("GE-Proton11-16", 1, "PROTON_ENABLE_WAYLAND PROTON_ENABLE_HDR")
+        ge = proton("GE-Proton11-17", 2, "PROTON_ENABLE_WAYLAND PROTON_ENABLE_HDR")
+        self.assertEqual([supports_wayland(item) for item in (steam, cachyos, ge)], [False, True, True])
+        self.assertEqual(hdr_proton([steam, cachyos, ge, ge_old]), ge)
+        self.assertEqual(hdr_proton([steam, cachyos]), cachyos)
+        self.assertIsNone(hdr_proton([steam]))
+
+        runner = Runner(self.output.append)
+
+        def launched(key, install, *, session="wayland-0", **choice):
+            project = next(project for project in PROJECTS if project.key == key)
+            with (
+                patch.object(sys, "platform", "linux"), patch.object(self.library, "revision", return_value="fixture"),
+                patch.object(self.library, "_fetch", return_value=False),
+                patch.dict(os.environ, {"WAYLAND_DISPLAY": session}),
+                patch("sunset_launcher.backend.proton_launch",
+                      side_effect=lambda proton, exe, args, *a, **k: ([str(exe), *args], {})),
+                patch.object(runner, "run") as run,
+            ):
+                self.library.launch(project, str(self.game), install, runner, **choice)
+                return run.call_args.args[0], run.call_args.kwargs["env"]
+
+        for key in ("cnf", "gimzzy", "dilih_package", "vodka", "more_better"):
+            env = launched(key, ge, hdr=True)[1]
+            self.assertEqual((env["LARP_HDR"], env["PROTON_ENABLE_WAYLAND"], env["DXVK_HDR"]), ("1", "1", "1"), key)
+        env = launched("cnf", ge)[1]
+        self.assertFalse({"LARP_HDR", "PROTON_ENABLE_WAYLAND"} & set(env))
+        # Launch options win, and Darner and Broadside-RT get the switch as an argument, like their other settings.
+        self.assertEqual(launched("cnf", ge, hdr=True, options="PROTON_FORCE_HDR=0")[1]["PROTON_FORCE_HDR"], "0")
+        self.assertIn("DARNER_HDR=1", launched("nvidia", ge, hdr=True)[0])
+        self.assertIn("VICTORY_HDR=1", launched("nvidia_rt", ge, hdr=True)[0])
+        # mythical's start.sh does its own, from two settings.
+        env = launched("mythical", None, hdr=True)[1]
+        self.assertEqual((env["WAYLAND"], env["HDR"]), ("1", "on"))
+        with self.assertRaisesRegex(OperationError, "cannot draw through Wayland"):
+            launched("cnf", steam, hdr=True)
+        with self.assertRaisesRegex(OperationError, "Wayland desktop session"):
+            launched("cnf", ge, hdr=True, session="")
+        # Layers without HDR output have no switch, on Windows none does.
+        self.assertFalse(any(project.recipes[host].hdr_env for project in PROJECTS for host in project.recipes
+                             if host == "windows" or project.key in ("tuff", "miranda", "razda4a", "whiplash_nvidia")))
 
     def test_vodkas_frame_rate_cap_is_picked_for_a_launch(self):
         from sunset_launcher.catalog import frame_rate_start
@@ -1226,6 +1298,44 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaisesRegex(OperationError, "git.*exited with code"):
             self.build(update=True)
         self.assertEqual(self.library.revision(self.project), first)
+
+    def restart_history(self, message):
+        """Upstream publishes a release as a new first commit, as larp-more-better does."""
+        branch = self.git(self.origin, "symbolic-ref", "--short", "HEAD")
+        self.git(self.origin, "checkout", "-q", "--orphan", "fresh")
+        revision = self.commit_runner(message)
+        self.git(self.origin, "branch", "-M", "fresh", branch)
+        return revision
+
+    def test_update_follows_an_upstream_that_restarts_its_history(self):
+        runner = Runner(self.output.append)
+        self.build()
+        for message in ("second release", "third release"):
+            latest = self.restart_history(message)
+            self.assertEqual(self.library.check_update(self.project, runner).status, "Update available")
+            # Looking at the changes fetches them; the update still finds its way.
+            self.library.upstream_changes(self.project, runner)
+            self.assertEqual(self.library.check_update(self.project, runner).status, "Update available")
+            self.assertEqual(self.build(update=True), latest)
+            self.assertEqual(self.library.check_update(self.project, runner).status, "Up to date")
+        # And goes on as usual from there.
+        self.assertEqual(self.build(update=True), latest)
+        self.assertEqual(self.commit_runner("ordinary commit"), self.build(update=True))
+
+    def test_update_keeps_local_commits_when_upstream_restarts_its_history(self):
+        runner = Runner(self.output.append)
+        self.build()
+        source = self.library.source(self.project)
+        (source / "mine.txt").write_text("mine", encoding="utf-8")
+        self.git(source, "add", "mine.txt")
+        self.git(source, "-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-qm", "mine")
+        mine = self.build()
+        self.restart_history("second release")
+        self.library.upstream_changes(self.project, runner)
+        self.assertEqual(self.library.check_update(self.project, runner).status, "Upstream diverged")
+        with self.assertRaises(OperationError):
+            self.build(update=True)
+        self.assertEqual(self.git(source, "rev-parse", "HEAD"), mine)
 
     def test_update_preserves_local_tracked_edits(self):
         first = self.build(update=True)

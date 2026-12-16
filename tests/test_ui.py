@@ -62,7 +62,7 @@ class DesktopTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertNotIn("xmem", window.rows)
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "whiplash_nvidia", "whiplash_amd"])
+                                 ["nvidia", "tuff", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better", "whiplash_nvidia", "whiplash_amd"])
                 for key, row in window.rows.items():
                     row.click()
                     self.assertTrue(window.runtime_box.isHidden(), key)
@@ -311,6 +311,43 @@ class DesktopTests(unittest.TestCase):
                 finally:
                     window.close()
 
+    def test_turning_hdr_on_picks_a_proton_with_wayland_and_is_sent_with_a_launch(self):
+        from sunset_launcher.proton import ProtonInstall
+
+        with TemporaryDirectory() as directory, patch.object(sys, "platform", "linux"):
+            data = Path(directory)
+            installs = []
+            for name in ("Proton - Experimental", "GE-Proton11-17"):
+                (data / name / "files/lib/wine/x86_64-unix").mkdir(parents=True)
+                (data / name / "proton").write_text("PROTON_ENABLE_WAYLAND PROTON_ENABLE_HDR", encoding="utf-8")
+                installs.append(ProtonInstall(name, data / name / "proton"))
+            (data / "GE-Proton11-17/files/lib/wine/x86_64-unix/winewayland.so").touch()
+            window = MainWindow(data / "launcher", scan_runtime=False, check_updates_on_startup=False)
+            try:
+                with patch("sunset_launcher.ui.discover_proton", return_value=installs):
+                    window.scan_proton()
+                window.rows["tuff"].click()
+                self.assertTrue(window.hdr_box.isHidden())
+                window.rows["cnf"].click()
+                self.assertFalse(window.hdr_box.isHidden())
+                self.assertIs(window.hdr.currentData(), False)
+                window.proton.setCurrentIndex(1)
+                window.hdr.setCurrentIndex(1)
+                window.hdr.activated.emit(1)
+                self.assertEqual(window._chosen_proton().name, "GE-Proton11-17")
+                window.rows["vodka"].click()
+                self.assertIs(window.hdr.currentData(), False)
+                window.rows["cnf"].click()
+                self.assertIs(window.hdr.currentData(), True)
+                game = data / "game.exe"
+                game.touch()
+                window.game.setText(str(game))
+                with patch.object(window, "_begin_job") as begin:
+                    window._start((window.selected,), "launch")
+                self.assertIs(begin.call_args.args[0].hdr, True)
+            finally:
+                window.close()
+
     def test_console_toggle_behaves_like_a_selector(self):
         from sunset_launcher.ui import SegmentedControl
 
@@ -415,7 +452,7 @@ class DesktopTests(unittest.TestCase):
             window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
             try:
                 self.assertEqual([project.key for project in window.project_list.projects()],
-                                 ["tuff", "nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "mythical", "nativ64", "whiplash_nvidia", "whiplash_amd"])
+                                 ["tuff", "nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better", "mythical", "nativ64", "whiplash_nvidia", "whiplash_amd"])
                 window.project_list.move_row(window.rows["nvidia"], 0)
                 window.project_list.move_row(window.rows["tuff"], len(window.rows))
                 self.assertEqual(window.selected.key, "nvidia")
@@ -425,7 +462,7 @@ class DesktopTests(unittest.TestCase):
             try:
                 projects = window.project_list.projects()
                 self.assertEqual([project.key for project in projects],
-                                 ["nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "mythical", "nativ64", "whiplash_nvidia", "whiplash_amd", "tuff"])
+                                 ["nvidia", "xmem", "xmem_nvidia", "razda4a", "miranda", "nvidia_rt", "cnf", "cnf_package", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better", "mythical", "nativ64", "whiplash_nvidia", "whiplash_amd", "tuff"])
                 with patch.object(window, "_start") as start:
                     window.update_all.click()
                     # Gimzzy and the Whiplash layers come from zips chosen by hand: a newer one is imported with their

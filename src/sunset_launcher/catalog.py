@@ -106,6 +106,9 @@ class Recipe:
     # The variable that names the folder of Intel's XeSS files (upscaling and frame generation), for a layer that
     # takes them: fetched after the user agrees.
     xess_env: str = ""
+    # On Linux: what turns the layer's HDR10 output on. The launcher's HDR switch, offered where this is set, adds
+    # it to a launch and has Proton draw through Wayland, since an X11 window cannot show HDR there.
+    hdr_env: tuple[tuple[str, str], ...] = ()
 
 
 def frame_rate_start(recipe: Recipe) -> str:
@@ -275,6 +278,7 @@ NVIDIA_RT_RECIPES = {
         ray_reconstruction=True,
         # The first start of a new build plays briefly, then restarts itself through PowerShell, which Proton
         # does not have: the game would just close. A later start runs at full speed anyway.
+        hdr_env=(("VICTORY_HDR", "1"),) if host == "linux" else (),
         launch_env=NVIDIA_RT_LAUNCH_ENV + NVIDIA_RT_FAST
         + ((("VICTORY_WARMUP_RESTART", "0"),) if host == "linux" else ()),
         launch_paths=(("VICTORY_CACHE_DIR", "cache"), ("VICTORY_DATA_DIR", "data")),
@@ -352,6 +356,7 @@ NVIDIA_RECIPES = {
         launch_paths=(("DARNER_CACHE_DIR", "cache"), ("DARNER_DATA_DIR", "data")),
         run_env=tuple((f"DARNER_{_bare(key)}", value) for key, value in recipe.run_env),
         options_hint="e.g. DARNER_X=1 · other play arguments",
+        hdr_env=(("DARNER_HDR", "1"),) if host == "linux" else (),
     )
     for host, recipe in VICTORY_NVIDIA_RECIPES.items()
 }
@@ -562,6 +567,8 @@ MYTHICAL_RECIPES = {
         launch_note="Runs mythical's start.sh: its own Proton prefix, data, cache and logs stay in the build folder. "
                     "Its settings go in Launch options as start.sh flags (such as --gamescope) or in its options.ini.",
         options_hint="e.g. --gamescope · --safe · start.sh's flags",
+        # start.sh sets Wine's Wayland driver up itself, with the Proton it finds.
+        hdr_env=(("WAYLAND", "1"), ("HDR", "on")),
         rust_target="x86_64-pc-windows-msvc",
         saves_dir="{repo}/data",
         console_modes=("series-x", "series-s"),
@@ -691,6 +698,7 @@ LARP_LINUX = dict(
         ("LARP_DSTORAGE_STAGING_MB", "128"),
         ("LARP_DSTORAGE_CACHE_GB", "64"),
     ),
+    hdr_env=(("LARP_HDR", "1"),),
     gpu_env=(
         ("nvidia", (
             ("PROTON_FORCE_NVAPI", "1"), ("VKD3D_FILTER_DEVICE_NAME", "NVIDIA"), ("DXVK_FILTER_DEVICE_NAME", "NVIDIA"),
@@ -838,6 +846,7 @@ NEO_ENV = (
 NEO_PACKAGE_RECIPES = {
     "linux": replace(
         LARP_PACKAGE_RECIPES["linux"],
+        hdr_env=(),  # Not known to have HDR output.
         launch_note="LarpCity Neo is Windows only and untested under Proton: it starts with the settings of CNF's larp "
                     "Linux script and Neo's own.",
         launch_env=(*((key, value) for key, value in LARP_LINUX["launch_env"] if key != "LARP_FRAME_RATE"), *NEO_ENV),
@@ -855,6 +864,7 @@ MINIXS_RECIPES = {
         recipe,
         steps=(Step((*recipe.steps[0].command, "--bin", "MiniXS"), "Build MiniXS" + (" for Windows" if host == "windows" else "")),),
         artifact=recipe.artifact.replace("larp.exe", "MiniXS.exe"),
+        hdr_env=(),  # Not known to have HDR output.
         launch_paths=(("LARP_DATA_DIR", "data"),),
         requirements=(
             *recipe.requirements[:1],
@@ -908,6 +918,39 @@ VODKA_RECIPES = {
             launch_paths=(*recipe.launch_paths, ("LARP_LOG_FILE", "last-run.log")),
             launch_env=tuple((key, value) for key, value in recipe.launch_env if key != "LARP_DSTORAGE_STAGING_MB"),
         ) if host == "linux" else dict(launch_note=VODKA_XESS)),
+    )
+    for host, recipe in LARP_SOURCE_RECIPES.items()
+}
+
+# larp-more-better: a larp fork with native shader translation, DLSS Ray Reconstruction, and Intel XeSS and Streamline
+# frame generation. Its crates build larp.exe as CNF's do. Its repository has no replacement shaders (its release zip
+# adds a pack of compiled ones), so nothing is compiled with DXC and the game's own shaders are translated. Its
+# DLSS folder holds the Streamline and Ray Reconstruction files too. Frame rate cap, upscaler and frame generator stay
+# F10's; XeSS frame generation has no row there, only LARP_XESS_FG. Its own launcher is not built.
+MORE_BETTER_REPOSITORY = "https://git.gtahub.st/larp-more-better/larp-more-better"
+MORE_BETTER_NOTE = (
+    "Ray Reconstruction: in F10 set Upscaler to dlss-rr, then restart the game. DLSS frame generation: set Frame "
+    "generation to 2x or more. For Intel's XeSS frame generation instead, put LARP_XESS_FG=2 in Launch options; if "
+    "DLSS's shows no extra frames, try LARP_FG_BACKEND=streamline there."
+)
+MORE_BETTER_RECIPES = {
+    host: replace(
+        recipe,
+        steps=(Step(recipe.steps[0].command, "Build larp-more-better" + (" for Windows" if host == "windows" else "")),),
+        needs_dxc=False,
+        launch_paths=(("LARP_DATA_DIR", "data"), ("LARP_LOG_FILE", "last-run.log")),
+        launch_env=tuple((key, value) for key, value in recipe.launch_env if key != "LARP_FRAME_RATE"),
+        launch_note=MORE_BETTER_NOTE,
+        options_hint="e.g. LARP_XESS_FG=2 · larp-more-better's own options",
+        ray_reconstruction=True,
+        xess_env="LARP_XESS_PATH",
+        requirements=(
+            *(recipe.requirements[:1] if host == "linux" else (
+                "Install Rust with rustup and Visual Studio C++ Build Tools.",
+                "On Windows 10, Microsoft's Direct3D 12 Agility SDK 1.620.2 may be needed in a D3D12 folder beside larp.exe.",
+            )),
+            *LARP_REQUIREMENTS,
+        ),
     )
     for host, recipe in LARP_SOURCE_RECIPES.items()
 }
@@ -1084,6 +1127,16 @@ PROJECTS = (
         recipes=VODKA_RECIPES,
         game_input="file",
         accent="#e0e7ff",
+    ),
+    Project(
+        key="more_better",
+        name="larp-more-better",
+        description="larp fork with DLSS Ray Reconstruction, DLSS and Intel XeSS frame generation, and native shader translation.",
+        repository=MORE_BETTER_REPOSITORY,
+        setup_url=f"{MORE_BETTER_REPOSITORY}#readme",
+        recipes=MORE_BETTER_RECIPES,
+        game_input="file",
+        accent="#7ee787",
     ),
     Project(
         key="mythical",

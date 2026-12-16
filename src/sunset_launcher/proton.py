@@ -187,6 +187,39 @@ def custom_proton(path: str | Path) -> ProtonInstall:
     return ProtonInstall(_proton_name(executable), executable)
 
 
+# What has a Proton that can (GE-Proton, Proton-CachyOS, dwproton) draw through Wayland and report an HDR display:
+# GE-Proton's force switch also covers a display whose SDR brightness is set to its peak, which KWin reports as SDR.
+HDR_ENV = (("PROTON_ENABLE_WAYLAND", "1"), ("PROTON_ENABLE_HDR", "1"), ("PROTON_FORCE_HDR", "1"), ("DXVK_HDR", "1"))
+
+
+def supports_wayland(install: ProtonInstall) -> bool:
+    """Whether this Proton has Wine's Wayland driver and the switch for it, which Steam's own does not."""
+    folder = install.executable.parent
+    if not any((folder / part / "wine/x86_64-unix/winewayland.so").is_file()
+               for part in ("files/lib", "files/lib64", "dist/lib", "dist/lib64")):
+        return False
+    return "PROTON_ENABLE_WAYLAND" in _script(install)
+
+
+def hdr_proton(installs: Iterable[ProtonInstall]) -> ProtonInstall | None:
+    """The Proton to use for HDR: one with HDR switches of its own (GE-Proton) over others, then the newest."""
+    def rank(install: ProtonInstall) -> tuple[bool, int]:
+        try:
+            built = int((install.executable.parent / "version").read_text(encoding="utf-8").split()[0])
+        except (OSError, ValueError, IndexError):
+            built = 0
+        return "PROTON_ENABLE_HDR" in _script(install), built
+
+    return max(filter(supports_wayland, installs), key=rank, default=None)
+
+
+def _script(install: ProtonInstall) -> str:
+    try:
+        return install.executable.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
 def proton_game_path(path: Path) -> str:
     """Convert a host path to the default Windows Z: drive used by Proton."""
     absolute = path.expanduser().resolve()
