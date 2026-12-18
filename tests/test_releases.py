@@ -223,6 +223,22 @@ class LibraryReleaseTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(releases.pick(listed, source, "nvidia").name, nvidia)
                 self.assertEqual(releases.pick(listed, source, "amd").name, amd)
+        # larp-more-better's test releases: the whole zip, not the drop-in that only updates an older folder, and
+        # the one published last, which GitHub can list after older ones.
+        source = by_key["more_better_package"].release
+        self.assertEqual(source.repository, "larp-more-better/larp-more-better")
+        self.assertTrue(source.prereleases)
+        listed = [
+            dict(release("v0.7.0-experimental", "LarpMoreBetter-0.7.0-experimental.zip", prerelease=True,
+                         repository=source.repository), published_at="2026-12-18T06:01:27Z"),
+            dict(release("v0.7.0-hotfix2", "LarpMoreBetter-0.7.0-hotfix2-dropin.zip",
+                         "LarpMoreBetter-0.7.0-hotfix2.SHA256SUMS.txt", "LarpMoreBetter-0.7.0-hotfix2.zip",
+                         prerelease=True, repository=source.repository), published_at="2026-12-18T10:43:42Z"),
+            dict(release("v0.7.0-hotfix1", "LarpMoreBetter-0.7.0-hotfix1.zip", prerelease=True,
+                         repository=source.repository), published_at="2026-12-18T08:20:28Z"),
+        ]
+        asset = releases.pick(listed, source, "nvidia")
+        self.assertEqual((asset.tag, asset.name), ("v0.7.0-hotfix2", "LarpMoreBetter-0.7.0-hotfix2.zip"))
         # Gimzzy and Whiplash have no releases: their zips are still chosen by hand.
         for key in ("gimzzy", "gimzzy_package", "whiplash_nvidia", "whiplash_amd"):
             self.assertIsNone(by_key[key].release, key)

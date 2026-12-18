@@ -1,4 +1,4 @@
-"""Memory readings for the warm-up page, and the graphics card vendor a launch is tuned for."""
+"""Memory readings for the warm-up page, the graphics card vendor a launch is tuned for, and the processor."""
 
 from __future__ import annotations
 
@@ -211,3 +211,41 @@ def card_vendor() -> str:
     except (ImportError, OSError):
         return ""
     return next((name for name in ("nvidia", "amd") if name in found), "")
+
+
+# What a build for AMD Zen 5 (-C target-cpu=znver5, Ryzen 9000 and later) uses beyond x86-64-v3, as /proc/cpuinfo
+# names it. Zen 4 (Ryzen 7000, also AM5) has AVX-512 but not VP2INTERSECT or VEX AVX-VNNI, so it is left out.
+ZEN5_FLAGS = frozenset({"avx512f", "avx512bw", "avx512vl", "avx512_vp2intersect", "avx_vnni", "movdiri"})
+# Windows' IsProcessorFeaturePresent: AVX-512F, with the system saving its registers.
+PF_AVX512F_INSTRUCTIONS_AVAILABLE = 41
+
+
+def cpu_variant(cpuinfo: Path = Path("/proc/cpuinfo")) -> str:
+    """"znver5" on an AMD Zen 5 processor (family 1Ah with Zen 5's instructions), else "". It picks the build a layer
+    ships for that processor."""
+    if sys.platform.startswith("linux"):
+        try:
+            text = cpuinfo.read_text(encoding="ascii", errors="replace")
+        except OSError:
+            return ""
+        fields: dict[str, str] = {}
+        for line in text.splitlines():
+            if not line.strip():
+                break  # The first processor's block is enough.
+            key, _, value = line.partition(":")
+            fields[key.strip()] = value.strip()
+        amd = fields.get("vendor_id") == "AuthenticAMD" and fields.get("cpu family") == "26"
+        return "znver5" if amd and ZEN5_FLAGS <= set(fields.get("flags", "").split()) else ""
+    if sys.platform == "win32":
+        # "AMD64 Family 26 Model 68 Stepping 0, AuthenticAMD"; the build itself checks the rest when it starts.
+        identifier = os.environ.get("PROCESSOR_IDENTIFIER", "")
+        if "AuthenticAMD" not in identifier or " Family 26 " not in f" {identifier} ":
+            return ""
+        try:
+            import ctypes
+
+            present = ctypes.windll.kernel32.IsProcessorFeaturePresent(PF_AVX512F_INSTRUCTIONS_AVAILABLE)
+        except (AttributeError, OSError):
+            return ""
+        return "znver5" if present else ""
+    return ""

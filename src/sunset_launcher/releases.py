@@ -61,10 +61,14 @@ def pattern_for(source: ReleaseSource, vendor: str) -> str:
 
 
 def pick(releases: list, source: ReleaseSource, vendor: str) -> Asset:
-    """The newest release with a file for this card, from GitHub's list of releases (newest first)."""
+    """The newest release with a file for this card, from GitHub's list of releases. Newest by when each was
+    published: GitHub lists them by when their tag was made, so a release can come after one its team published
+    later (larp-more-better's hotfixes are listed after the release they fix)."""
     pattern = re.compile(pattern_for(source, vendor))
-    for release in releases:
-        if not isinstance(release, dict) or release.get("draft") or (release.get("prerelease") and not source.prereleases):
+    listed = [release for release in releases if isinstance(release, dict)]
+    listed.sort(key=lambda release: str(release.get("published_at") or ""), reverse=True)
+    for release in listed:
+        if release.get("draft") or (release.get("prerelease") and not source.prereleases):
             continue
         for item in release.get("assets") or ():
             name = str(item.get("name", ""))

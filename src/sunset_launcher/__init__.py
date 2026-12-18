@@ -1,4 +1,4 @@
 """Sunset Launcher."""
 
-__version__ = "1.5.1"
+__version__ = "1.5.2"
 RELEASES_URL = "https://github.com/PelvisBass/Sunset-Launcher"

@@ -45,7 +45,7 @@ class RecipeTests(unittest.TestCase):
             self.assertEqual(
                 [recipe_for(project).runtime for project in PROJECTS],
                 ["proton", "proton", "managed", "managed", "proton", "proton", "proton", "proton", "proton", "proton", "proton",
-                 "proton", "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton"],
+                 "proton", "proton", "proton", "proton", "proton", "proton", "managed", "managed", "proton", "proton"],
             )
         with patch.object(sys, "platform", "win32"):
             self.assertEqual(
@@ -53,7 +53,8 @@ class RecipeTests(unittest.TestCase):
                 {"nvidia": "native",
                  "tuff": "native", "xmem": None, "xmem_nvidia": None, "razda4a": "native",
                  "miranda": "native", "nvidia_rt": "native", "cnf": "native", "cnf_package": "native", "gimzzy": "native", "gimzzy_package": "native",
-                 "dilih_package": "native", "neo_package": "native", "minixs": "native", "vodka": "native", "more_better": "native", "mythical": None, "nativ64": None,
+                 "dilih_package": "native", "neo_package": "native", "minixs": "native", "vodka": "native", "more_better": "native",
+                 "more_better_package": "native", "mythical": None, "nativ64": None,
                  "whiplash_nvidia": "native", "whiplash_amd": "native"},
             )
         with patch.object(sys, "platform", "darwin"):
@@ -160,7 +161,8 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(modes["razda4a"], {("series-s", "series-x")})  # Its launchers start Series S
         for key in ("nvidia", "nvidia_rt", "tuff", "miranda", "whiplash_nvidia"):
             self.assertEqual(modes[key], {()}, key)  # The in-game F1 menu's saved console wins over `play`'s
-        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better"):
+        for key in ("whiplash_amd", "cnf", "gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better",
+                    "more_better_package"):
             self.assertEqual(modes[key], {("series-x", "series-s")}, key)
 
     def test_launch_arguments_go_where_each_layer_reads_them(self):
@@ -182,7 +184,8 @@ class RecipeTests(unittest.TestCase):
                             "-skipToIIS"],
         }
         # Gimzzy's larp, larp-dilih and MiniXS (its `run`) run as CNF's larp does.
-        for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better"):
+        for key in ("gimzzy", "gimzzy_package", "dilih_package", "neo_package", "minixs", "vodka", "more_better",
+                    "more_better_package"):
             expected[key] = expected["cnf"]
         expected["mythical"] = ["env", "GAME_DIR=Games", "CONSOLE=series-s", "bash", "start.sh", "--flag", "value"]
         expected["nativ64"] = ["bash", "run.sh", "--flag", "value"]
@@ -701,6 +704,60 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(free["LARP_LOG_FILE"].replace("\\", "/").endswith("/runtime/last-run.log"))
         with self.assertRaises(OperationError):
             launched(frame_rate="144")
+
+    def test_larp_more_better_starts_its_zen_5_build_on_zen_5(self):
+        from sunset_launcher.proton import ProtonInstall
+        from sunset_launcher.sysinfo import cpu_variant
+
+        flags = "fpu sse4_2 avx2 avx512f avx512bw avx512vl avx_vnni movdiri"
+        processors = {
+            "zen5": ("AuthenticAMD", "26", f"{flags} avx512_vp2intersect", "znver5"),
+            # Ryzen 7000 is AM5 too, but has no VP2INTERSECT or VEX AVX-VNNI: the usual build.
+            "zen4": ("AuthenticAMD", "25", "fpu sse4_2 avx2 avx512f avx512bw avx512vl", ""),
+            "intel": ("GenuineIntel", "6", f"{flags} avx512_vp2intersect", ""),
+            "zen5-without-avx512": ("AuthenticAMD", "26", "fpu sse4_2 avx2", ""),
+        }
+        for name, (vendor, family, cpu_flags, expected) in processors.items():
+            info = self.root / f"cpuinfo-{name}"
+            info.write_text(f"processor\t: 0\nvendor_id\t: {vendor}\ncpu family\t: {family}\nflags\t\t: {cpu_flags}\n\n"
+                            "processor\t: 1\n", encoding="ascii")
+            with self.subTest(name), patch.object(sys, "platform", "linux"):
+                self.assertEqual(cpu_variant(info), expected)
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(cpu_variant(self.root / "none"), "")
+
+        package = next(project for project in PROJECTS if project.key == "more_better_package")
+        bin_folder = self.library.source(package) / "bin"
+        bin_folder.mkdir(parents=True)
+        (bin_folder / "larp.exe").write_bytes(b"MZ x86-64-v3")
+        runner = Runner(self.output.append)
+        proton = ProtonInstall("Test Proton", self.root / "proton")
+
+        def started(variant):
+            with (
+                patch.object(sys, "platform", "linux"), patch.object(self.library, "revision", return_value="fixture"),
+                patch("sunset_launcher.backend.cpu_variant", return_value=variant),
+                patch("sunset_launcher.backend.proton_launch",
+                      side_effect=lambda proton, exe, args, *a, **k: ([str(exe), *args], {})),
+                patch.object(runner, "run") as run,
+            ):
+                self.library.launch(package, str(self.game), proton, runner)
+                return Path(run.call_args.args[0][0]).name, run.call_args.kwargs["env"]
+
+        # A release without the Zen 5 build: the usual one.
+        self.assertEqual(started("znver5")[0], "larp.exe")
+        (bin_folder / "larp-znver5.exe").write_bytes(b"MZ znver5")
+        self.assertEqual(started("")[0], "larp.exe")
+        program, env = started("znver5")
+        self.assertEqual(program, "larp-znver5.exe")
+        self.assertIn("starting larp-znver5.exe", "".join(self.output))
+        # Its settings file stays in the runtime folder, out of the folder an update replaces.
+        self.assertTrue(env["LARP_CONFIG"].replace("\\", "/").endswith("/runtime/lmb.toml"))
+        # Built from source, the Zen 5 build is a compile flag; the output keeps its name.
+        source = next(project for project in PROJECTS if project.key == "more_better")
+        for recipe in source.recipes.values():
+            self.assertEqual(dict(recipe.cpu_rust_flags), {"znver5": "-C target-cpu=znver5"})
+            self.assertTrue(recipe.artifact.endswith("/release/larp.exe"))
 
     def test_a_cross_build_gets_headers_in_the_case_its_source_names_them(self):
         sdk = self.root / "xwin"

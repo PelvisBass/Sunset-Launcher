@@ -27,7 +27,7 @@ from .proton import HDR_ENV, ProtonInstall, prepared_wine_launch, proton_game_pa
 from .shader_cache import (
     cache_files, cache_usage, configure_gpu_cache, configure_shader_cache, remove_cache_file, remove_empty_blob_folders,
 )
-from .sysinfo import card_vendor, gpu_vendor, process_tree, suspend_processes
+from .sysinfo import card_vendor, cpu_variant, gpu_vendor, process_tree, suspend_processes
 from .winsetup import detect as detect_build_tools
 from .winsetup import missing as missing_build_tools
 from .winsetup import with_tool_folders
@@ -1095,8 +1095,13 @@ class Library:
                 )
         if (source / ".gitmodules").is_file():
             git("submodule", "update", "--init", "--recursive")
-        if recipe.rust_flags:
-            env["RUSTFLAGS"] = " ".join(filter(None, (env.get("RUSTFLAGS"), recipe.rust_flags)))
+        rust_flags = recipe.rust_flags
+        if recipe.cpu_rust_flags and (variant := cpu_variant()) and (flags := dict(recipe.cpu_rust_flags).get(variant)):
+            # Built for this processor, as the layer's team builds its own release for it.
+            runner.output(f"This processor takes the {variant} build: compiling with {flags}.\n")
+            rust_flags = " ".join(filter(None, (rust_flags, flags)))
+        if rust_flags:
+            env["RUSTFLAGS"] = " ".join(filter(None, (env.get("RUSTFLAGS"), rust_flags)))
         if sys.platform == "linux" and any("xwin" in step.command for step in recipe.steps):
             self._case_headers(project, env, runner)
             if recipe.cross_c_flags:
@@ -1491,6 +1496,16 @@ class Library:
         if recipe.xess_env and xess:
             self._fetch(downloads.XESS, runner, timeout=120)
 
+    def _cpu_build(self, project: Project, recipe: Recipe, runner: Runner) -> Recipe:
+        """The recipe with the layer's program for this processor in place of its usual one, when it ships one."""
+        if not recipe.cpu_artifacts or not (variant := cpu_variant()):
+            return recipe
+        artifact = dict(recipe.cpu_artifacts).get(variant)
+        if not artifact or not artifact_path(self.source(project), artifact).is_file():
+            return recipe
+        runner.output(f"This processor takes the {variant} build: starting {Path(artifact).name}.\n")
+        return replace(recipe, artifact=artifact)
+
     def launch(
         self, project: Project, raw_game: str, proton: ProtonInstall | None,
         runner: Runner, *, prepared_prefix: Path | None = None, options: str = "", console_mode: str | None = None,
@@ -1500,6 +1515,7 @@ class Library:
         if self.revision(project) is None:
             raise OperationError("Build this project successfully before launching.")
         game = self.game_path(project, raw_game)
+        recipe = self._cpu_build(project, recipe, runner)
         # The picked window mode and frame rate cap; Launch options' own entry for either variable still wins.
         display = {}
         if display_mode and recipe.display_env:

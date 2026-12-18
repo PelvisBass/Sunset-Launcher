@@ -109,6 +109,10 @@ class Recipe:
     # On Linux: what turns the layer's HDR10 output on. The launcher's HDR switch, offered where this is set, adds
     # it to a launch and has Proton draw through Wayland, since an X11 window cannot show HDR there.
     hdr_env: tuple[tuple[str, str], ...] = ()
+    # Builds for one kind of processor (sysinfo.cpu_variant's name): a prebuilt layer's program for it, started in
+    # place of the artifact when it is there, and the Rust flags a source build adds on it.
+    cpu_artifacts: tuple[tuple[str, str], ...] = ()
+    cpu_rust_flags: tuple[tuple[str, str], ...] = ()
 
 
 def frame_rate_start(recipe: Recipe) -> str:
@@ -933,6 +937,8 @@ VODKA_RECIPES = {
 # adds a pack of compiled ones), so nothing is compiled with DXC and the game's own shaders are translated. Its
 # DLSS folder holds the Streamline and Ray Reconstruction files too. Frame rate cap, upscaler and frame generator stay
 # F10's; XeSS frame generation has no row there, only LARP_XESS_FG. Its own launcher is not built.
+# sysinfo.cpu_variant's name for AMD Zen 5.
+ZNVER5 = "znver5"
 MORE_BETTER_REPOSITORY = "https://git.gtahub.st/larp-more-better/larp-more-better"
 MORE_BETTER_NOTE = (
     "Ray Reconstruction: in F10 set Upscaler to dlss-rr, then restart the game. DLSS frame generation: set Frame "
@@ -950,6 +956,8 @@ MORE_BETTER_RECIPES = {
         options_hint="e.g. LARP_XESS_FG=2 · larp-more-better's own options",
         ray_reconstruction=True,
         xess_env="LARP_XESS_PATH",
+        # Its team's Zen 5 build (larp-znver5.exe) is compiled for that processor; the output stays larp.exe.
+        cpu_rust_flags=((ZNVER5, "-C target-cpu=znver5"),),
         requirements=(
             *(recipe.requirements[:1] if host == "linux" else (
                 "Install Rust with rustup and Visual Studio C++ Build Tools.",
@@ -959,6 +967,28 @@ MORE_BETTER_RECIPES = {
         ),
     )
     for host, recipe in LARP_SOURCE_RECIPES.items()
+}
+
+# larp-more-better as its team builds it: its releases since 0.7.0 are pre-releases, published on its GitHub mirror as
+# one zip (LarpMoreBetter-<version>.zip, top folder of the same name; its "-dropin" zips only update an older folder).
+# Beside bin\larp.exe (x86-64-v3) it ships bin\larp-znver5.exe for AMD Zen 5, which its own launcher starts on those
+# processors, as this one does. Its bin folder holds Streamline's and DLSS's files and FSR's, which larp-more-better
+# finds there itself; its settings file lmb.toml (F10 writes it) is kept in the runtime folder, so an update keeps it.
+MORE_BETTER_RELEASES = ReleaseSource(
+    "larp-more-better/larp-more-better", (("", r"^(?!.*-dropin)LarpMoreBetter-[^/]*\.zip$"),), prereleases=True,
+)
+MORE_BETTER_PACKAGE_RECIPES = {
+    host: replace(
+        recipe,
+        launch_paths=(("LARP_DATA_DIR", "data"), ("LARP_LOG_FILE", "last-run.log"), ("LARP_CONFIG", "lmb.toml")),
+        launch_env=MORE_BETTER_RECIPES[host].launch_env,
+        launch_note=MORE_BETTER_NOTE,
+        options_hint=MORE_BETTER_RECIPES[host].options_hint,
+        xess_env="LARP_XESS_PATH",
+        cpu_artifacts=((ZNVER5, "bin/larp-znver5.exe"),),
+        requirements=(*recipe.requirements[:-1], *LARP_REQUIREMENTS),
+    )
+    for host, recipe in LARP_PACKAGE_RECIPES.items()
 }
 
 PROJECTS = (
@@ -1143,6 +1173,20 @@ PROJECTS = (
         recipes=MORE_BETTER_RECIPES,
         game_input="file",
         accent="#7ee787",
+    ),
+    Project(
+        key="more_better_package",
+        name="larp-more-better (prebuilt)",
+        description="larp-more-better as its team built it, downloaded from its test releases, with its AMD Zen 5 build.",
+        repository="",
+        setup_url="",
+        release=MORE_BETTER_RELEASES,
+        recipes=MORE_BETTER_PACKAGE_RECIPES,
+        game_input="file",
+        accent="#56c271",
+        bundle="LarpMoreBetter",
+        bundle_name="larp-more-better",
+        bundle_marker="bin/larp.exe",
     ),
     Project(
         key="mythical",
