@@ -18,6 +18,19 @@ class Step:
 
 
 @dataclass(frozen=True)
+class Picker:
+    """A launch setting offered for a layer that its own launcher sets and its game menu cannot: (label, value)
+    choices with the layer's own ("", left unset) first. A picked value goes in `env` for a launch; Launch options'
+    own entry for the variable still wins."""
+
+    key: str
+    title: str
+    env: str
+    choices: tuple[tuple[str, str], ...]
+    tip: str = ""
+
+
+@dataclass(frozen=True)
 class Recipe:
     dependencies: tuple[str, ...]
     steps: tuple[Step, ...]
@@ -64,6 +77,8 @@ class Recipe:
     # goes in frame_rate_env for the run, in place of the one launch_env starts with, which is what is picked at first.
     frame_rate_env: str = ""
     frame_rates: tuple[tuple[str, str], ...] = ()
+    # Further launch settings offered for the layer, each a row of the Play section.
+    pickers: tuple[Picker, ...] = ()
     # Arguments a console mode adds before Launch options' own.
     console_args: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Where the layer keeps its titles' data (`<title id>/saves`), for the Saves page, when its launch_paths have no
@@ -899,6 +914,22 @@ VODKA_REQUIREMENTS = (
 )
 VODKA_XESS = ("For Intel's XeSS frame generation: in F10's Picture page set Upscaler to DLSS, FSR or XeSS, Frame "
               "generation to 2x and Frame generator to xess, then restart the game.")
+# What VODKA's own launcher sets that F10 cannot: the output size, fixed when the game starts (left unset, the
+# console's own: 1920x1080 for Series S, 3840x2160 for Series X), and its experimental Rain Fix, off unless set to 1:
+# KetcappDev's Universal Rain Fix, which brings back rain in free roam (otherwise it only falls in story moments)
+# without changing a mission's weather. Its launcher's other weather switch, Dynamic Weather Fix (LARP_WEATHER_FIX,
+# for weather that stops changing), is left to Launch options: one weather choice, the one for missing rain.
+VODKA_PICKERS = (
+    Picker("resolution", "Resolution", "LARP_RESOLUTION", (("Game's choice", ""), *((size, size) for size in (
+        "3840x2400", "3840x2160", "3440x1440", "2560x1600", "2560x1440", "1920x1200", "1920x1080", "1680x1050",
+        "1664x936", "1280x800", "1280x720"))),
+        "The size the game renders its picture and window at, fixed when it starts. Game's choice is the console's "
+        "own: 1920x1080 for Series S, 3840x2160 for Series X. With Centered 16:9, pick the window's size (2560x1440 "
+        "on a 1440p-high screen) for the sharpest picture."),
+    Picker("rain_fix", "Rain fix", "LARP_RAIN_FIX", (("Off", ""), ("On", "1")),
+           "VODKA's experimental Rain Fix: rain falls in free roam again, not only in story moments, and missions "
+           "keep their own weather. F10 can override it while playing."),
+)
 # Built for x86-64-v3 CPUs, as its team's releases are (linux/build.sh and scripts/build-release.ps1).
 VODKA_RECIPES = {
     host: replace(
@@ -908,6 +939,7 @@ VODKA_RECIPES = {
         rust_flags="-C target-cpu=x86-64-v3",
         frame_rate_env="LARP_FRAME_RATE",
         frame_rates=(("Game's choice", ""), ("30", "30"), ("40", "40"), ("60", "60")),
+        pickers=VODKA_PICKERS,
         xess_env="LARP_XESS_PATH",
         # F10's Ray Reconstruction: nvngx_dlssd.dll, which it looks for in LARP_DLSS_PATH.
         ray_reconstruction=True,
@@ -945,6 +977,13 @@ MORE_BETTER_NOTE = (
     "generation to 2x or more. For Intel's XeSS frame generation instead, put LARP_XESS_FG=2 in Launch options; if "
     "DLSS's shows no extra frames, try LARP_FG_BACKEND=streamline there."
 )
+# larp-more-better's community weather fix (sov87's larp-weather-fix, for weather that stops changing or stays on one
+# kind) is on unless LARP_WEATHER_FIX is 0; it has no rain fix of its own.
+MORE_BETTER_PICKERS = (
+    Picker("weather_fix", "Weather fix", "LARP_WEATHER_FIX", (("On", ""), ("Off", "0")),
+           "larp-more-better's dynamic weather fix, on unless turned off here: the weather keeps changing through the "
+           "seasons instead of getting stuck. Turn it off if the weather misbehaves in a mission."),
+)
 MORE_BETTER_RECIPES = {
     host: replace(
         recipe,
@@ -958,6 +997,7 @@ MORE_BETTER_RECIPES = {
         xess_env="LARP_XESS_PATH",
         # Its team's Zen 5 build (larp-znver5.exe) is compiled for that processor; the output stays larp.exe.
         cpu_rust_flags=((ZNVER5, "-C target-cpu=znver5"),),
+        pickers=MORE_BETTER_PICKERS,
         requirements=(
             *(recipe.requirements[:1] if host == "linux" else (
                 "Install Rust with rustup and Visual Studio C++ Build Tools.",
@@ -986,6 +1026,7 @@ MORE_BETTER_PACKAGE_RECIPES = {
         options_hint=MORE_BETTER_RECIPES[host].options_hint,
         xess_env="LARP_XESS_PATH",
         cpu_artifacts=((ZNVER5, "bin/larp-znver5.exe"),),
+        pickers=MORE_BETTER_PICKERS,
         requirements=(*recipe.requirements[:-1], *LARP_REQUIREMENTS),
     )
     for host, recipe in LARP_PACKAGE_RECIPES.items()

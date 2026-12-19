@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from PySide6.QtCore import QEventLoop, QSettings, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QMessageBox, QWidget
 
 from sunset_launcher.__main__ import apply_theme
 from sunset_launcher.backend import Library, OperationError, UpdateCheck, recipe_for
@@ -319,6 +319,47 @@ class DesktopTests(unittest.TestCase):
                     with patch.object(window, "_begin_job") as begin:
                         window._start((window.selected,), "launch")
                     self.assertEqual(begin.call_args.args[0].frame_rate, "")
+                finally:
+                    window.close()
+
+    def test_vodkas_resolution_and_fixes_are_offered_saved_and_sent_with_a_launch(self):
+        with TemporaryDirectory() as directory, patch.object(sys, "platform", "linux"):
+            data = Path(directory)
+            for first in (True, False):
+                window = MainWindow(data, scan_runtime=False, check_updates_on_startup=False)
+                try:
+                    window.rows["cnf"].click()
+                    self.assertTrue(window.pickers.isHidden())
+                    self.assertEqual(window.picker_controls, {})
+                    window.rows["vodka"].click()
+                    self.assertFalse(window.pickers.isHidden())
+                    controls = window.picker_controls
+                    self.assertEqual(list(controls), ["resolution", "rain_fix"])
+                    self.assertIsInstance(controls["resolution"], QComboBox)
+                    if first:
+                        # Nothing picked yet: the game's own size and both fixes off.
+                        self.assertEqual({key: control.currentData() for key, control in controls.items()},
+                                         {"resolution": "", "rain_fix": ""})
+                        for key, value in (("resolution", "2560x1440"), ("rain_fix", "1")):
+                            index = controls[key].findData(value)
+                            controls[key].setCurrentIndex(index)
+                            controls[key].activated.emit(index)
+                        continue
+                    # Kept for the next start; a launch sends them, other actions do not.
+                    game = data / "game.exe"
+                    game.touch()
+                    window.game.setText(str(game))
+                    with patch.object(window, "_begin_job") as begin:
+                        window._start((window.selected,), "launch")
+                    self.assertEqual(begin.call_args.args[0].picks,
+                                     {"resolution": "2560x1440", "rain_fix": "1"})
+                    with patch.object(window, "_begin_job") as begin:
+                        window._start((window.selected,), "warm")
+                    self.assertIsNone(begin.call_args.args[0].picks)
+                    # larp-more-better has one: its weather fix, on unless turned off.
+                    window.rows["more_better"].click()
+                    self.assertEqual(list(window.picker_controls), ["weather_fix"])
+                    self.assertEqual(window.picker_controls["weather_fix"].currentData(), "")
                 finally:
                     window.close()
 

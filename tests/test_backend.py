@@ -704,6 +704,20 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(free["LARP_LOG_FILE"].replace("\\", "/").endswith("/runtime/last-run.log"))
         with self.assertRaises(OperationError):
             launched(frame_rate="144")
+        # Its launcher's own settings: the output size and the two fixes, unset unless picked; Launch options win.
+        self.assertFalse({"LARP_RESOLUTION", "LARP_RAIN_FIX", "LARP_WEATHER_FIX"} & set(launched()))
+        picked = launched(picks={"resolution": "2560x1440", "rain_fix": "1"})
+        self.assertEqual((picked["LARP_RESOLUTION"], picked["LARP_RAIN_FIX"]), ("2560x1440", "1"))
+        self.assertEqual(launched(picks={"rain_fix": ""}).get("LARP_RAIN_FIX"), None)
+        # larp-more-better's weather fix: its own default (on) unless turned off.
+        for key in ("more_better", "more_better_package"):
+            project = next(item for item in PROJECTS if item.key == key)
+            self.assertEqual({(picker.env, picker.choices) for recipe in project.recipes.values() for picker in recipe.pickers},
+                             {("LARP_WEATHER_FIX", (("On", ""), ("Off", "0")))})
+        self.assertEqual(launched(picks={"resolution": "2560x1440"}, options="LARP_RESOLUTION=1920x1080")
+                         ["LARP_RESOLUTION"], "1920x1080")
+        with self.assertRaises(OperationError):
+            launched(picks={"resolution": "5120x1440"})
 
     def test_larp_more_better_starts_its_zen_5_build_on_zen_5(self):
         from sunset_launcher.proton import ProtonInstall

@@ -28,7 +28,7 @@ from .backend import (
     Cancelled, Library, OperationError, Runner, SetupRequired, WarmupProgress, host_environment,
     parse_launch_options, parse_warmup_progress, recipe_for,
 )
-from .catalog import CENTERED, CUSTOM_PROJECTS, PROJECTS, Project, all_projects, frame_rate_start, launch_settings
+from .catalog import CENTERED, CUSTOM_PROJECTS, PROJECTS, Project, Recipe, all_projects, frame_rate_start, launch_settings
 from .saves_ui import SavesPage, page_heading
 from .detect import base_project, custom_key, detect
 from .logs import open_run_log, prune_run_logs
@@ -598,7 +598,7 @@ class Job(QObject):
         self, library: Library, projects: tuple[Project, ...], action: str,
         game: str, proton: ProtonInstall | None, prepared_prefix: Path | None, launch_options: str = "",
         *, console_mode: str | None = None, display_mode: str | None = None, frame_rate: str | None = None,
-        hdr: bool = False, warm_jobs: int | None = None, warm_first: bool = False,
+        hdr: bool = False, picks: dict[str, str] | None = None, warm_jobs: int | None = None, warm_first: bool = False,
         install_tools: bool = False, dlss: bool = False, amd: bool = False, xess: bool = False,
         warm_pipelines: bool = False, bundle_folder: Path | None = None,
     ):
@@ -614,6 +614,7 @@ class Job(QObject):
         self.display_mode = display_mode
         self.frame_rate = frame_rate
         self.hdr = hdr
+        self.picks = picks
         self.warm_jobs = warm_jobs
         self.warm_first = warm_first
         self.install_tools = install_tools
@@ -733,7 +734,7 @@ class Job(QObject):
                                 project, self.game, self.proton, self.runner,
                                 prepared_prefix=self.prepared_prefix, options=self.launch_options,
                                 console_mode=self.console_mode, display_mode=self.display_mode, frame_rate=self.frame_rate,
-                                hdr=self.hdr,
+                                hdr=self.hdr, picks=self.picks,
                             )
                             output("Exited successfully.\n")
                         elif self.action == "delete":
@@ -1152,7 +1153,7 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(section("Play"))
 
-        def field(title: str, control: QWidget | QLayout) -> tuple[QWidget, QLabel]:
+        def field(title: str, control: QWidget | QLayout, into: QVBoxLayout | None = None) -> tuple[QWidget, QLabel]:
             """A row of the Play section: its name in a column of its own, then the control."""
             row = QWidget()
             line = QHBoxLayout(row)
@@ -1171,7 +1172,7 @@ class MainWindow(QMainWindow):
                 name.setBuddy(control)
             else:
                 line.addLayout(control, 1)
-            layout.addWidget(row)
+            (into or layout).addWidget(row)
             return row, name
 
         runtime = QVBoxLayout()
@@ -1232,6 +1233,15 @@ class MainWindow(QMainWindow):
         )
         self.hdr.activated.connect(self._save_hdr)
         self.hdr_box, _ = field("HDR", self.hdr)
+
+        # The selected layer's own pickers (Recipe.pickers), made again for each layer.
+        self.pickers = QWidget()
+        self.pickers_layout = QVBoxLayout(self.pickers)
+        self.pickers_layout.setContentsMargins(0, 0, 0, 0)
+        self.pickers_layout.setSpacing(layout.spacing())
+        layout.addWidget(self.pickers)
+        self._picker_field = lambda title, control: field(title, control, self.pickers_layout)
+        self.picker_controls: dict[str, SegmentedControl | QComboBox] = {}
 
         self.launch_options = QLineEdit()
         self.launch_options.setClearButtonEnabled(True)
@@ -1735,6 +1745,7 @@ class MainWindow(QMainWindow):
         if rates:
             saved_rate = self.settings.value(f"frameRate/{project.key}", frame_rate_start(recipe), type=str)
             self.frame_rate.setCurrentIndex(max(0, self.frame_rate.findData(saved_rate)))
+        self._make_pickers(project, recipe)
         self.hdr_box.setVisible(recipe is not None and bool(recipe.hdr_env))
         self.hdr.setCurrentIndex(self.hdr.findData(self.settings.value(f"hdr/{project.key}", False, type=bool)))
         self.launch_options.setText(self.settings.value(f"launchOptions/{project.key}", "", type=str))
@@ -1754,6 +1765,27 @@ class MainWindow(QMainWindow):
 
     def _save_frame_rate(self):
         self.settings.setValue(f"frameRate/{self.selected.key}", self.frame_rate.currentData())
+
+    def _make_pickers(self, project: Project, recipe: Recipe | None):
+        while (item := self.pickers_layout.takeAt(0)) is not None:
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        self.picker_controls = {}
+        for picker in recipe.pickers if recipe is not None else ():
+            # A few choices are a row of buttons; a long list, such as resolutions, is a drop-down.
+            control = SegmentedControl() if len(picker.choices) <= 4 else QComboBox()
+            for title, value in picker.choices:
+                control.addItem(title, value)
+            saved = self.settings.value(f"pickers/{project.key}/{picker.key}", "", type=str)
+            control.setCurrentIndex(max(0, control.findData(saved)))
+            control.setToolTip(picker.tip)
+            control.activated.connect(lambda _=None, key=picker.key: self._save_picker(key))
+            self._picker_field(picker.title, control)
+            self.picker_controls[picker.key] = control
+        self.pickers.setVisible(bool(self.picker_controls))
+
+    def _save_picker(self, key: str):
+        self.settings.setValue(f"pickers/{self.selected.key}/{key}", self.picker_controls[key].currentData())
 
     def _save_hdr(self):
         on = self.hdr.currentData()
@@ -2616,6 +2648,7 @@ class MainWindow(QMainWindow):
             display_mode=self.display_mode.currentData() if action == "launch" else None,
             frame_rate=self.frame_rate.currentData() if action == "launch" else None,
             hdr=action == "launch" and bool(self.hdr.currentData()),
+            picks={key: control.currentData() for key, control in self.picker_controls.items()} if action == "launch" else None,
             warm_jobs=jobs if uses_layer else None,
             warm_first=action == "launch" and self.warm_before_launch.isChecked() and self._needs_warmup(projects[0], game),
             install_tools=install_tools, dlss=dlss, amd=amd, xess=xess,

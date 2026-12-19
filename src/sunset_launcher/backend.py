@@ -1510,6 +1510,7 @@ class Library:
         self, project: Project, raw_game: str, proton: ProtonInstall | None,
         runner: Runner, *, prepared_prefix: Path | None = None, options: str = "", console_mode: str | None = None,
         display_mode: str | None = None, frame_rate: str | None = None, hdr: bool = False,
+        picks: dict[str, str] | None = None,
     ) -> None:
         recipe = self._require_recipe(project)
         if self.revision(project) is None:
@@ -1534,6 +1535,12 @@ class Library:
             # The layer's own choice: the cap it would start with is left out, so its menu decides.
             recipe = replace(recipe, launch_env=tuple(
                 (key, value) for key, value in recipe.launch_env if key != recipe.frame_rate_env))
+        for picker in recipe.pickers:
+            value = (picks or {}).get(picker.key, "")
+            if value not in {choice for _, choice in picker.choices}:
+                raise OperationError(f"Unsupported {picker.title} for {project.name}: {value}")
+            if value:
+                display[picker.env] = value
         if hdr and recipe.hdr_env:
             if not os.environ.get("WAYLAND_DISPLAY"):
                 raise OperationError("HDR needs a Wayland desktop session, and this one is X11. Turn HDR off to launch.")
